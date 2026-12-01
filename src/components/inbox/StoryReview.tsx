@@ -3,7 +3,7 @@
 // One conversation as a chat: a header bar (who, where, and what the story holds), the story's messages
 // (WhatsApp or an email thread, see ThreadView) and a bar with the decision. "Edit story" swaps the message for
 // the Story editor, so the screen stays two panes: the list and whichever one you are working in.
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Badge, Box, Button, CircularProgress, IconButton, Popover, SxProps, Theme, Tooltip, Typography } from "@mui/material";
 import { ArrowLeft, Check, FolderTree, MapPin, Pencil, RotateCcw, Rss, Sparkles, X } from "lucide-react";
@@ -58,6 +58,36 @@ export default function StoryReview({ item, onBack, editing, onEditing, onDecide
   // Sent back: waiting on the reporter, so not approvable until they reply or the desk moves it back
   const sentBack = item.reviewState === "sent_back";
   const decidable = item.stage === "new" && !sentBack;
+
+  // Opening the story marks it read for this user, and so does a new message arriving while it is open and
+  // the tab is visible (a hidden tab waits until it is looked at). "Mark as unread" on the open story only
+  // changes the count, never what arrived, so its badge stays until the next message.
+  const unread = item.unreadCount ?? 0;
+  const arrived = `${item.messages?.length ?? 0}|${item.attachments.length}|${item.receivedAt}`;
+  const { markRead } = desk;
+  const seen = useRef<{ arrived: string; unread: number } | null>(null);
+  useEffect(() => {
+    const last = seen.current;
+    // A count that grows past 1 is always a new message; going 0 -> 1 with nothing new is a manual "unread"
+    const fresh = !last || last.arrived !== arrived || (last.unread > 0 && unread > last.unread);
+    if (!fresh) {
+      seen.current = { arrived, unread };
+      return;
+    }
+    const take = () => {
+      seen.current = { arrived, unread: 0 };
+      if (unread > 0) markRead(item.id);
+    };
+    if (document.visibilityState === "visible") {
+      take();
+      return;
+    }
+    const onVisible = () => {
+      if (document.visibilityState === "visible") take();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [arrived, unread, item.id, markRead]);
   const email = item.source === "outlook";
 
   const counts = threadCounts(item);

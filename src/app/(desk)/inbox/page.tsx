@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Box, useMediaQuery, useTheme } from "@mui/material";
 import { useDesk } from "@/providers/DeskProvider";
 import { EmptyState } from "@/components/common/shared";
-import InboxList, { InboxTab, SourceFilter, TAB_MATCH, visibleItems } from "@/components/inbox/InboxList";
+import InboxList, { InboxTab, SourceFilter, visibleItems } from "@/components/inbox/InboxList";
 import StoryReview from "@/components/inbox/StoryReview";
 import PaneDivider from "@/components/inbox/PaneDivider";
 import { InboxStackedFilters, InboxTopBar } from "@/components/inbox/InboxToolbar";
@@ -26,8 +26,6 @@ const LIST_MIN = 260;
 /** The open message or story keeps at least this much room */
 const DETAIL_MIN = 420;
 
-const newestFirst = <T extends { receivedAt: string }>(a: T, b: T) => new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime();
-
 export default function InboxPage() {
   const { items } = useDesk();
   const theme = useTheme();
@@ -36,16 +34,9 @@ export default function InboxPage() {
   const [tab, setTab] = useState<InboxTab>(() => (linkedItem() || linkedSource() ? "all" : "review"));
   const [source, setSource] = useState<SourceFilter>(() => linkedSource() ?? "all");
   const [query, setQuery] = useState(linkedQuery);
-  // Nothing picked yet: the newest story that matches the link (or the newest to review). Worked out on every
-  // render, so it also lands once the backend's list arrives after the first paint.
-  const [pickedId, setSelectedId] = useState<string | null>(linkedItem);
-  const firstMatch = () => {
-    const from = linkedSource();
-    const q = linkedQuery().toLowerCase();
-    const first = (from ? items.filter((i) => from === "all" || i.source === from) : items.filter(TAB_MATCH.review)).filter((i) => !q || i.sender.name.toLowerCase().includes(q));
-    return [...first].sort(newestFirst)[0]?.id ?? null;
-  };
-  const selectedId = pickedId ?? firstMatch();
+  // Only a story the desk clicks (or a linked ?item=) is open. Nothing opens by itself: opening marks a story read,
+  // so an auto-opened newest story would clear its unread badge before anyone saw it (owner, 30 Nov 2026).
+  const [selectedId, setSelectedId] = useState<string | null>(linkedItem);
   const [showDetail, setShowDetail] = useState(() => !!linkedItem());
   // "Edit story" swaps the message for the Story editor; it stays that way as the desk moves through messages
   const [editing, setEditing] = useState(false);

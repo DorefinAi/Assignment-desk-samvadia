@@ -143,6 +143,9 @@ export interface IntakeItem {
   district?: District | null;
   kind?: ItemKind;
   footage?: Footage;
+  /** Messages in the story the signed-in user hasn't read; 0 once read. Missing when the reply said nothing
+   *  about it (action replies), which keeps whatever count the desk already has. */
+  unreadCount?: number;
 }
 
 // --- Build 1: reporter slug, district, kind and FTP footage --------------------------------------

@@ -46,6 +46,8 @@ interface Seed {
   events?: EventSeed[];
   /** The story's FTP folder, as a build 1 backend with previews would send it */
   footage?: Footage;
+  /** Messages the signed-in user has not read yet */
+  unreadCount?: number;
 }
 
 type FootageSeed = Omit<FootageFile, "bytes" | "modified" | "key"> & { mb: number };
@@ -111,6 +113,7 @@ const SEEDS: [Seed, number][] = [
   [
     {
       id: "wa-101",
+      unreadCount: 3,
       source: "whatsapp",
       chat: "1st India Reporters · Jodhpur",
       sender: { name: "Mahendra Singh Rathore", contact: "+91 90000 00101", role: "Reporter" },
@@ -156,6 +159,7 @@ const SEEDS: [Seed, number][] = [
   [
     {
       id: "ol-201",
+      unreadCount: 2,
       source: "outlook",
       subject: "मुख्यमंत्री ने जयपुर में 1,200 करोड़ की विकास परियोजनाओं का लोकार्पण किया",
       sender: { name: "DIPR Rajasthan", contact: "press.dipr@gov.example.in", role: "Press release" },
@@ -232,6 +236,7 @@ const SEEDS: [Seed, number][] = [
   [
     {
       id: "wa-103",
+      unreadCount: 1,
       source: "whatsapp",
       chat: "1st India Reporters · Kota",
       sender: { name: "Pooja Meena", contact: "+91 90000 00122", role: "Reporter" },
@@ -287,6 +292,7 @@ const SEEDS: [Seed, number][] = [
   [
     {
       id: "wa-104",
+      unreadCount: 4,
       source: "whatsapp",
       chat: "1st India Reporters · Jaipur",
       sender: { name: "Anil Sharma", contact: "+91 90000 00105", role: "Reporter" },
@@ -312,6 +318,7 @@ const SEEDS: [Seed, number][] = [
   [
     {
       id: "ol-203",
+      unreadCount: 1,
       source: "outlook",
       subject: "राजस्थान विश्वविद्यालय: सेमेस्टर परीक्षाओं का कार्यक्रम जारी",
       sender: { name: "University PRO", contact: "pro@university.example.in", role: "Press release" },

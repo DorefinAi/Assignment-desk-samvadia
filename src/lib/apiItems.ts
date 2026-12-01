@@ -125,6 +125,8 @@ export interface ApiItem {
   district?: ApiDistrict | null;
   kind?: string | null;
   footage?: ApiFootage | null;
+  /** Unread messages for the signed-in user; missing on an older backend */
+  unread_count?: number | null;
 }
 
 /** GET /desk/items. kind_counts only comes from a build 1 backend. */
@@ -355,6 +357,8 @@ export function toIntakeItem(item: ApiItem): IntakeItem {
     district: toDistrict(item.district),
     kind: ITEM_KINDS.includes(item.kind as ItemKind) ? (item.kind as ItemKind) : undefined,
     footage: toFootage(item.footage),
+    // Only a number from the API changes the badge; an action reply without the field leaves it as it is
+    unreadCount: typeof item.unread_count === "number" ? Math.max(0, item.unread_count) : undefined,
     partial: item.body === undefined || item.media === undefined,
   };
 }

@@ -72,6 +72,10 @@ export interface DeskContextValue {
   browseFtp: (path: string) => Promise<FtpListing>;
   /** Read-only search of one district's folders around the story's dates */
   searchFootage: (id: string, query: FootageSearchQuery) => Promise<FootageSearch>;
+  /** Clear the story's unread badge for this user (optimistic; restored quietly if the backend refuses) */
+  markRead: (id: string) => void;
+  /** Put the unread badge back on the story for this user */
+  markUnread: (id: string) => void;
 }
 
 export const DeskContext = createContext<DeskContextValue | null>(null);

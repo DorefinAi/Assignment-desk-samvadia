@@ -1,17 +1,19 @@
 "use client";
 
 // The chat list: one row per incoming message, newest first. Its filters live in InboxToolbar: in the
-// bar above on a computer, passed in as `header` on a phone.
-import React from "react";
-import { Box, Button, Typography } from "@mui/material";
-import { IntakeItem, needsDecision, Source } from "@/types/desk";
+// bar above on a computer, passed in as `header` on a phone. A story with messages this user hasn't read
+// shows WhatsApp's green count; right-click (or the menu key / Shift+F10) on a row opens a small menu for it.
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Box, Button, ListItemIcon, ListItemText, Menu, MenuItem, Snackbar, Typography } from "@mui/material";
+import { Copy, ExternalLink, Mail, MailOpen } from "lucide-react";
+import { IntakeItem, Source } from "@/types/desk";
 import { useNow } from "@/hooks/useNow";
 import { EmptyState, timeAgo } from "@/components/common/shared";
 import { useDesk } from "@/providers/DeskProvider";
 import { DEFAULT_FILTERS } from "@/types/desk";
 import ChatAvatar from "./ChatAvatar";
 import { FootageMark } from "./footageMeta";
-import { useChatColors } from "./chatTheme";
+import { ChatColors, useChatColors } from "./chatTheme";
 
 export type InboxTab = "review" | "approved" | "rejected" | "all";
 export type SourceFilter = Source | "all";
@@ -32,6 +34,9 @@ export function visibleItems(items: IntakeItem[], tab: InboxTab, source: SourceF
     .filter((i) => !q || [i.draft.headline, i.rawText, i.sender.name, i.chat ?? "", i.subject ?? "", i.draft.slug].some((t) => t.toLowerCase().includes(q)))
     .sort((a, b) => new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime());
 }
+
+/** The inbox link that opens on one story (the page reads ?item=) */
+export const storyHref = (id: string) => `/inbox?item=${encodeURIComponent(id)}`;
 
 interface InboxListProps {
   items: IntakeItem[];
@@ -54,14 +59,146 @@ function stamp(iso: string, now: number) {
     : d.toLocaleDateString("en-IN", { day: "2-digit", month: "short" });
 }
 
+/** WhatsApp's unread green; the count on it is white and bold, as in the chat app */
+const UNREAD_BADGE = "#25d366";
+const srOnly = { position: "absolute", width: "1px", height: "1px", overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap" } as const;
+
+interface RowProps {
+  item: IntakeItem;
+  active: boolean;
+  /** The row's time, already formatted, so the row only redraws when the text changes */
+  time: string;
+  c: ChatColors;
+  onSelect: (id: string) => void;
+  onMenu: (id: string, top: number, left: number) => void;
+}
+
+// Memoized: opening the menu or showing the toast redraws the list, not every row in it
+const Row = React.memo(function Row({ item, active, time, c, onSelect, onMenu }: RowProps) {
+  const unread = item.unreadCount ?? 0;
+  /** When the menu last opened from the keyboard: the browser's own contextmenu event that follows is skipped */
+  const keyOpenedAt = useRef(0);
+  const atRow = (el: HTMLElement) => {
+    const r = el.getBoundingClientRect();
+    onMenu(item.id, r.top + r.height / 2, r.left + 56);
+  };
+  return (
+    <Box
+      component="button"
+      onClick={() => onSelect(item.id)}
+      onContextMenu={(e: React.MouseEvent<HTMLElement>) => {
+        e.preventDefault();
+        if (Date.now() - keyOpenedAt.current < 400) return;
+        // A keyboard-made contextmenu event (no pointer) has no useful position: use the row's
+        if (e.clientX === 0 && e.clientY === 0) atRow(e.currentTarget);
+        else onMenu(item.id, e.clientY, e.clientX);
+      }}
+      onKeyDown={(e: React.KeyboardEvent<HTMLElement>) => {
+        if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+          e.preventDefault();
+          keyOpenedAt.current = Date.now();
+          atRow(e.currentTarget);
+        }
+      }}
+      aria-current={active ? "true" : undefined}
+      // Row sizes follow whatsapp-web-ui: 72px rows, 50px avatars, a full-width line between rows
+      sx={{
+        display: "flex",
+        alignItems: "center",
+        gap: 1.25,
+        width: "100%",
+        minHeight: 72,
+        textAlign: "left",
+        px: 2,
+        py: 1.25,
+        border: 0,
+        borderBottom: "1px solid",
+        borderColor: c.line,
+        backgroundColor: active ? c.listSelected : "transparent",
+        fontFamily: "inherit",
+        color: "text.primary",
+        cursor: "pointer",
+        "&:hover": { backgroundColor: active ? c.listSelected : c.listHover },
+        "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: "-2px" },
+      }}
+    >
+      <ChatAvatar item={item} size={50} />
+      <Box sx={{ minWidth: 0, flex: 1 }}>
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 0.25 }}>
+          <Typography sx={{ fontSize: "1rem", fontWeight: unread ? 700 : 400, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            {item.sender.name}
+          </Typography>
+          <Typography sx={{ fontSize: "0.7rem", color: unread ? c.unread : c.meta, fontWeight: unread ? 600 : 400, flexShrink: 0 }}>{time}</Typography>
+        </Box>
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1, minHeight: 20 }}>
+          <Typography sx={{ fontSize: "0.85rem", color: c.meta, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            {item.draft.headline}
+          </Typography>
+          <FootageMark footage={item.footage} />
+          {unread > 0 && (
+            <Box component="span" sx={{ minWidth: 20, height: 20, px: 0.75, borderRadius: "10px", display: "inline-grid", placeItems: "center", flexShrink: 0, backgroundColor: UNREAD_BADGE, color: "#fff", fontSize: "0.75rem", fontWeight: 700, lineHeight: 1, fontVariantNumeric: "tabular-nums" }}>
+              {unread > 99 ? "99+" : unread}
+              <Box component="span" sx={srOnly}>
+                {" "}
+                unread {unread === 1 ? "message" : "messages"}
+              </Box>
+            </Box>
+          )}
+        </Box>
+      </Box>
+    </Box>
+  );
+});
+
+interface MenuAt {
+  id: string;
+  top: number;
+  left: number;
+}
+
 export default function InboxList({ items, tab, source, query, selectedId, onSelect, header }: InboxListProps) {
   const c = useChatColors();
   const now = useNow(30000);
-  const { filters, setFilters } = useDesk();
+  const { filters, setFilters, markRead, markUnread } = useDesk();
   const filtered = filters.range !== "any" || !!filters.district;
+  const [menu, setMenu] = useState<MenuAt | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
 
   const q = query.trim().toLowerCase();
-  const visible = visibleItems(items, tab, source, query);
+  const visible = useMemo(() => visibleItems(items, tab, source, query), [items, tab, source, query]);
+
+  // The page's select changes every render; rows get one stable callback that always calls the latest
+  const selectRef = useRef(onSelect);
+  useEffect(() => {
+    selectRef.current = onSelect;
+  }, [onSelect]);
+  const selectRow = useCallback((id: string) => selectRef.current(id), []);
+  const openMenu = useCallback((id: string, top: number, left: number) => setMenu({ id, top, left }), []);
+
+  // The story as it is now, not as it was when the menu opened (a reload may have changed its count)
+  const menuItem = menu ? (items.find((i) => i.id === menu.id) ?? null) : null;
+  const menuUnread = (menuItem?.unreadCount ?? 0) > 0;
+  const closeMenu = () => setMenu(null);
+  const toggleRead = () => {
+    if (menuItem) {
+      if (menuUnread) markRead(menuItem.id);
+      else markUnread(menuItem.id);
+    }
+    closeMenu();
+  };
+  const copySlug = () => {
+    const slug = menuItem?.draft.slug;
+    closeMenu();
+    if (!slug) return;
+    navigator.clipboard?.writeText(slug).then(
+      () => setToast("Copied"),
+      () => setToast("Couldn't copy the slug")
+    );
+  };
+  const openInTab = () => {
+    if (menuItem) window.open(storyHref(menuItem.id), "_blank", "noopener");
+    closeMenu();
+  };
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", minHeight: 0, height: "100%", backgroundColor: c.list }}>
@@ -81,62 +218,43 @@ export default function InboxList({ items, tab, source, query, selectedId, onSel
             }
           />
         )}
-        {visible.map((item) => {
-          const active = item.id === selectedId;
-          const waiting = needsDecision(item);
-          return (
-            <Box
-              key={item.id}
-              component="button"
-              onClick={() => onSelect(item.id)}
-              aria-current={active ? "true" : undefined}
-              // Row sizes follow whatsapp-web-ui: 72px rows, 50px avatars, a full-width line between rows
-              sx={{
-                display: "flex",
-                alignItems: "center",
-                gap: 1.25,
-                width: "100%",
-                minHeight: 72,
-                textAlign: "left",
-                px: 2,
-                py: 1.25,
-                border: 0,
-                borderBottom: "1px solid",
-                borderColor: c.line,
-                backgroundColor: active ? c.listSelected : "transparent",
-                fontFamily: "inherit",
-                color: "text.primary",
-                cursor: "pointer",
-                "&:hover": { backgroundColor: active ? c.listSelected : c.listHover },
-              }}
-            >
-              <ChatAvatar item={item} size={50} />
-              <Box sx={{ minWidth: 0, flex: 1 }}>
-                <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 0.25 }}>
-                  <Typography sx={{ fontSize: "1rem", fontWeight: waiting ? 600 : 500, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                    {item.sender.name}
-                  </Typography>
-                  <Typography sx={{ fontSize: "0.7rem", color: waiting ? c.unread : c.meta, fontWeight: waiting ? 600 : 400, flexShrink: 0 }}>{stamp(item.receivedAt, now)}</Typography>
-                </Box>
-                <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-                  <Typography sx={{ fontSize: "0.85rem", color: c.meta, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                    {item.draft.headline}
-                  </Typography>
-                  <FootageMark footage={item.footage} />
-                  {/* More than one message in the story (a WhatsApp burst or an email thread) */}
-                  {(item.messages?.length ?? 0) > 1 && (
-                    <Box component="span" title={`${item.messages!.length} messages`} sx={{ minWidth: 20, height: 20, px: 0.625, borderRadius: "10px", display: "inline-grid", placeItems: "center", flexShrink: 0, backgroundColor: c.bar, color: c.meta, fontSize: "0.6875rem", fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>
-                      {item.messages!.length}
-                      <Box component="span" sx={{ position: "absolute", width: "1px", height: "1px", overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap" }}> messages</Box>
-                    </Box>
-                  )}
-                  {waiting && <Box component="span" aria-label="Waiting for review" sx={{ width: 10, height: 10, borderRadius: "50%", backgroundColor: c.unread, flexShrink: 0 }} />}
-                </Box>
-              </Box>
-            </Box>
-          );
-        })}
+        {visible.map((item) => (
+          <Row key={item.id} item={item} active={item.id === selectedId} time={stamp(item.receivedAt, now)} c={c} onSelect={selectRow} onMenu={openMenu} />
+        ))}
       </Box>
+
+      <Menu
+        open={!!menuItem}
+        onClose={closeMenu}
+        // A right-click outside the open menu closes it, rather than showing the browser's own menu over it
+        onContextMenu={(e) => {
+          e.preventDefault();
+          closeMenu();
+        }}
+        anchorReference="anchorPosition"
+        anchorPosition={menu ? { top: menu.top, left: menu.left } : undefined}
+        slotProps={{ paper: { sx: { minWidth: 200, borderRadius: "8px" } }, list: { dense: true, "aria-label": menuItem ? `Story from ${menuItem.sender.name}` : undefined } }}
+      >
+        <MenuItem onClick={toggleRead}>
+          <ListItemIcon>{menuUnread ? <MailOpen size={16} /> : <Mail size={16} />}</ListItemIcon>
+          <ListItemText>{menuUnread ? "Mark as read" : "Mark as unread"}</ListItemText>
+        </MenuItem>
+        {menuItem?.draft.slug && (
+          <MenuItem onClick={copySlug}>
+            <ListItemIcon>
+              <Copy size={16} />
+            </ListItemIcon>
+            <ListItemText>Copy slug</ListItemText>
+          </MenuItem>
+        )}
+        <MenuItem onClick={openInTab}>
+          <ListItemIcon>
+            <ExternalLink size={16} />
+          </ListItemIcon>
+          <ListItemText>Open in new tab</ListItemText>
+        </MenuItem>
+      </Menu>
+      <Snackbar open={!!toast} autoHideDuration={1500} onClose={() => setToast(null)} message={toast} anchorOrigin={{ vertical: "bottom", horizontal: "left" }} />
     </Box>
   );
 }

@@ -20,6 +20,17 @@ const SAVE_AFTER_MS = 700;
 const NO_ITEMS: IntakeItem[] = [];
 const RELOAD_DEBOUNCE_MS = 400;
 const RELOAD_MAX_WAIT_MS = 2000;
+/** A read / unread the backend never answered stops overriding the server's count after this */
+const UNREAD_OVERRIDE_MS = 15000;
+
+interface UnreadOverride {
+  count: number;
+  /** Which click set it; only that click's answer may change it */
+  click: number;
+  expires: number;
+  /** loadSeq when the POST settled; null while it is in flight */
+  settledAt: number | null;
+}
 /** Backend event names that mean "an item changed"; any of them reloads the list */
 const EVENT_TYPES = ["item.created", "item.updated", "media.in_storage", "media.on_ftp", "media.failed", "story.ready", "fetch.run", "footage.preview"];
 
@@ -69,14 +80,35 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
   const loadSeq = useRef(0);
   const versions = useRef(new Map<string, number>());
   const pending = useRef(new Map<string, Pending>());
+  /** Read / unread set here: shown over the server's count until a list load that began after the POST
+   *  settled has landed (an older load can't bring a stale count back), or until it expires */
+  const unreadLocal = useRef(new Map<string, UnreadOverride>());
+  /** Each story's read / unread POSTs, one after another, so the server applies them in click order */
+  const unreadChain = useRef(new Map<string, Promise<unknown>>());
+  const unreadClicks = useRef(0);
+  /** The latest list, for handlers that need a story's current count without re-creating on every change */
+  const itemsRef = useRef(items);
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
 
   // A 403 means their access changed mid-session; api() is already re-reading /me, so say that plainly
   const fail = useCallback((err: unknown) => setNotice(isForbidden(err) ? ACCESS_CHANGED : err instanceof Error ? err.message : "Something went wrong. Try again."), []);
 
-  /** Server copy in; any field still being typed keeps the local value. */
-  const withLocalEdits = (next: IntakeItem): IntakeItem => {
+  /** Server copy in; any field still being typed keeps the local value. A reply without unread_count (an
+   *  action's answer) keeps the count the desk has; a read / unread still in flight keeps its own. `seq` is the
+   *  list load the copy came from; left out for a single story's reply. */
+  const withLocalEdits = (next: IntakeItem, prev: IntakeItem | undefined, seq?: number): IntakeItem => {
     const local = pending.current.get(next.id)?.patch;
-    return local ? { ...next, draft: { ...next.draft, ...local } } : next;
+    let out = local ? { ...next, draft: { ...next.draft, ...local } } : next;
+    if (out.unreadCount === undefined) out = { ...out, unreadCount: prev?.unreadCount ?? 0 };
+    const mine = unreadLocal.current.get(next.id);
+    if (mine) {
+      const done = Date.now() > mine.expires || (seq !== undefined && mine.settledAt !== null && seq > mine.settledAt);
+      if (done) unreadLocal.current.delete(next.id);
+      else out = { ...out, unreadCount: mine.count };
+    }
+    return out;
   };
 
   const merge = useCallback((reply: ApiItem) => {
@@ -85,7 +117,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     rawRef.current = { ...rawRef.current, [item.id]: item };
     setRaw(rawRef.current);
     setItems((list) => {
-      const next = withLocalEdits(toIntakeItem(item));
+      const next = withLocalEdits(toIntakeItem(item), list.find((i) => i.id === item.id));
       return list.some((i) => i.id === item.id) ? list.map((i) => (i.id === item.id ? next : i)) : [next, ...list];
     });
   }, []);
@@ -104,7 +136,8 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     rows.forEach((r) => versions.current.set(r.id, r.version));
     rawRef.current = Object.fromEntries(rows.map((r) => [r.id, r]));
     setRaw(rawRef.current);
-    setItems(rows.map((r) => withLocalEdits(toIntakeItem(r))));
+    const before = new Map(itemsRef.current.map((i) => [i.id, i]));
+    setItems(rows.map((r) => withLocalEdits(toIntakeItem(r), before.get(r.id), seq)));
   }, [storiesAllowed, detailAllowed]);
 
   /** Reporters for the picker, the fetch history and (admins) the user list. Each may fail on its own,
@@ -241,6 +274,45 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
 
   const resetSlug = useCallback((id: string) => void act(id, `/desk/items/${id}/slug/reset`), [act]);
   const approve = useCallback((id: string) => void act(id, `/desk/items/${id}/approve`), [act]);
+
+  /** Read / unread for the signed-in user: the badge changes at once, then the backend is told. A refusal puts
+   *  the old count back without a notice; it is only a badge. */
+  const setUnread = useCallback((id: string, read: boolean) => {
+    const shown = unreadLocal.current.get(id)?.count ?? itemsRef.current.find((it) => it.id === id)?.unreadCount ?? 0;
+    const optimistic = read ? 0 : Math.max(1, shown);
+    const click = ++unreadClicks.current;
+    unreadLocal.current.set(id, { count: optimistic, click, expires: Date.now() + UNREAD_OVERRIDE_MS, settledAt: null });
+    const show = (count: number) => setItems((list) => list.map((it) => (it.id === id ? { ...it, unreadCount: count } : it)));
+    show(optimistic);
+
+    // After this story's earlier clicks, whatever happened to them
+    const post = (unreadChain.current.get(id) ?? Promise.resolve())
+      .catch(() => undefined)
+      .then(() => api<{ unread_count?: number | null }>(`/desk/items/${id}/${read ? "read" : "unread"}`, { method: "POST" }));
+    unreadChain.current.set(id, post);
+    post
+      .then(
+        (res) => {
+          const mine = unreadLocal.current.get(id);
+          if (mine?.click !== click) return; // a later click (or expiry) owns the badge now
+          // Keep showing it until a list load that starts from here brings the server's own count. A reply
+          // without the count changes nothing; that next load decides.
+          const count = typeof res?.unread_count === "number" ? Math.max(0, res.unread_count) : mine.count;
+          unreadLocal.current.set(id, { ...mine, count, settledAt: loadSeq.current });
+          if (count !== mine.count) show(count);
+        },
+        () => {
+          if (unreadLocal.current.get(id)?.click !== click) return;
+          unreadLocal.current.delete(id);
+          show(shown);
+        }
+      )
+      .finally(() => {
+        if (unreadChain.current.get(id) === post) unreadChain.current.delete(id);
+      });
+  }, []);
+  const markRead = useCallback((id: string) => setUnread(id, true), [setUnread]);
+  const markUnread = useCallback((id: string) => setUnread(id, false), [setUnread]);
   const reject = useCallback((id: string, reason: string, note?: string) => void act(id, `/desk/items/${id}/reject`, rejectBody(reason, note)), [act]);
   const reopen = useCallback((id: string) => void act(id, `/desk/items/${id}/reopen`), [act]);
   const retryDownload = useCallback((itemId: string, mediaId: string) => void act(itemId, `/desk/media/${mediaId}/retry`), [act]);
@@ -401,11 +473,13 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       kindCounts: storiesAllowed ? kindCounts : null,
       districts,
       recheckFootage,
+      markRead,
+      markUnread,
       setFootage,
       browseFtp,
       searchFootage,
     }),
-    [shownItems, folders, feed, runs, reviewer, role, access, users, reporters, notice, setUserRole, refresh, updateDraft, resetSlug, setReporter, approve, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, filters, setFilters, kindCounts, storiesAllowed, districts, recheckFootage, setFootage, browseFtp, searchFootage]
+    [shownItems, folders, feed, runs, reviewer, role, access, users, reporters, notice, setUserRole, refresh, updateDraft, resetSlug, setReporter, approve, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, filters, setFilters, kindCounts, storiesAllowed, districts, recheckFootage, setFootage, browseFtp, searchFootage, markRead, markUnread]
   );
 
   return <DeskContext.Provider value={value}>{children}</DeskContext.Provider>;

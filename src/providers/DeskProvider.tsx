@@ -277,6 +277,10 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
     });
   }, []);
 
+  // Read / unread, in memory only
+  const markRead = useCallback((id: string) => setState((s) => patchItem(s, id, (it) => (it.unreadCount ? { ...it, unreadCount: 0 } : it))), []);
+  const markUnread = useCallback((id: string) => setState((s) => patchItem(s, id, (it) => ({ ...it, unreadCount: Math.max(1, it.unreadCount ?? 0) }))), []);
+
   const value = useMemo<DeskContextValue>(
     () => ({
       ...state,
@@ -311,8 +315,10 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
       setFootage: async () => "The FTP needs the backend.",
       browseFtp: () => Promise.reject(new Error("The FTP needs the backend.")),
       searchFootage: () => Promise.reject(new Error("The FTP needs the backend.")),
+      markRead,
+      markUnread,
     }),
-    [state, shownItems, filters, setFilters, reviewer, role, access, users, setUserRole, refresh, updateDraft, resetSlug, applyAi, cycleAiHeadline, approve, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive]
+    [state, shownItems, filters, setFilters, reviewer, role, access, users, setUserRole, refresh, updateDraft, resetSlug, applyAi, cycleAiHeadline, approve, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, markRead, markUnread]
   );
 
   return <DeskContext.Provider value={value}>{children}</DeskContext.Provider>;
