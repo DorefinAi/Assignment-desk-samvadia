@@ -97,16 +97,21 @@ function tileAspect(count: number, index: number, file: Attachment): string {
 interface TileProps {
   file: Attachment;
   aspect: string;
-  wide: boolean;
+  wide?: boolean;
   /** "+N" over the last tile when there are more than four */
-  more: number;
+  more?: number;
   onOpen: () => void;
+  /** Read out in place of the built-in "Play video …" / "Open photo …" */
+  label?: string;
+  /** Drawn over the tile, e.g. a "preview being made" badge */
+  children?: React.ReactNode;
 }
 
-function Tile({ file, aspect, wide, more, onOpen }: TileProps) {
+/** One photo or video tile: a fixed-shape box with a lazy still, and a play mark and length on videos */
+export function MediaTile({ file, aspect, wide = false, more = 0, onOpen, label: spoken, children }: TileProps) {
   const video = file.kind === "video";
   const length = duration(file.durationSec);
-  const label = more > 0 ? `Open ${file.fileName} and ${more} more` : video ? `Play video ${file.fileName}${length ? `, ${length}` : ""}` : `Open photo ${file.fileName}`;
+  const label = spoken ?? (more > 0 ? `Open ${file.fileName} and ${more} more` : video ? `Play video ${file.fileName}${length ? `, ${length}` : ""}` : `Open photo ${file.fileName}`);
   return (
     <ButtonBase
       onClick={onOpen}
@@ -114,6 +119,8 @@ function Tile({ file, aspect, wide, more, onOpen }: TileProps) {
       sx={{
         position: "relative",
         display: "block",
+        // A button is only as wide as its content (here none): fill the cell or list item it sits in
+        width: "100%",
         gridColumn: wide ? "1 / -1" : undefined,
         aspectRatio: aspect,
         overflow: "hidden",
@@ -143,6 +150,7 @@ function Tile({ file, aspect, wide, more, onOpen }: TileProps) {
           +{more}
         </Box>
       )}
+      {children}
     </ButtonBase>
   );
 }
@@ -164,7 +172,7 @@ export const Album = React.memo(function Album({ tiles, onOpen, overlay }: Album
   return (
     <Box role="group" aria-label={name} sx={{ position: "relative", display: "grid", gridTemplateColumns: shown.length === 1 ? "1fr" : `repeat(2, minmax(0, ${TILE}px))`, gap: `${GAP}px`, width: ALBUM_WIDTH, maxWidth: "100%" }}>
       {shown.map((file, i) => (
-        <Tile key={file.id} file={file} aspect={tileAspect(shown.length, i, file)} wide={shown.length === 3 && i === 2} more={i === 3 ? more : 0} onOpen={() => onOpen(file)} />
+        <MediaTile key={file.id} file={file} aspect={tileAspect(shown.length, i, file)} wide={shown.length === 3 && i === 2} more={i === 3 ? more : 0} onOpen={() => onOpen(file)} />
       ))}
       {overlay}
     </Box>

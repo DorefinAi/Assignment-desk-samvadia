@@ -11,8 +11,13 @@ import { clockTime, duration, sizeLabel } from "./threadModel";
 
 export interface ViewerEntry {
   file: Attachment;
+  /** Bold heading in the top bar: the sender in the chat, the file name for FTP footage */
   senderName: string;
   receivedAt: string;
+  /** The line after the heading; built from the time, name, size and length when left out */
+  meta?: string;
+  /** Says why a video has no preview to play (FTP footage: not made yet, or too big) */
+  missingNote?: string;
 }
 
 interface MediaViewerProps {
@@ -93,7 +98,7 @@ export default function MediaViewer({ entries, index, onIndex, onClose, containe
     }
   };
 
-  const meta = [clockTime(entry.receivedAt), file.fileName, file.sizeMb > 0 ? sizeLabel(file.sizeMb) : "", duration(file.durationSec)].filter(Boolean).join(" · ");
+  const meta = entry.meta ?? [clockTime(entry.receivedAt), file.fileName, file.sizeMb > 0 ? sizeLabel(file.sizeMb) : "", duration(file.durationSec)].filter(Boolean).join(" · ");
 
   return (
     <Modal
@@ -109,7 +114,7 @@ export default function MediaViewer({ entries, index, onIndex, onClose, containe
         {/* Top bar: who and what, where it is in the set, and the actions */}
         <Box sx={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 1.5, minHeight: 56, px: { xs: 1, sm: 2 }, py: 0.5 }}>
           <Box sx={{ minWidth: 0, flex: 1, display: "flex", alignItems: "baseline", columnGap: 1.5, flexWrap: "wrap" }}>
-            <Typography component="h2" noWrap sx={{ fontSize: "0.9375rem", fontWeight: 700, color: TEXT }}>
+            <Typography component="h2" noWrap title={entry.senderName} sx={{ fontSize: "0.9375rem", fontWeight: 700, color: TEXT, minWidth: 0, maxWidth: "100%" }}>
               {entry.senderName}
             </Typography>
             <Typography noWrap title={file.fileName} sx={{ fontSize: "0.8125rem", color: MUTED, minWidth: 0, maxWidth: "100%" }}>
@@ -154,7 +159,7 @@ export default function MediaViewer({ entries, index, onIndex, onClose, containe
                 <img src={file.thumbUrl} alt={file.fileName} style={{ display: "block", maxWidth: "100%", maxHeight: "40vh", margin: "0 auto 16px", borderRadius: 4, opacity: 0.6 }} />
               )}
               <Typography sx={{ fontSize: "0.875rem", color: TEXT }}>
-                {video && !file.previewUrl ? "The video preview isn't ready yet." : "The preview didn't load."}
+                {video && !file.previewUrl ? (entry.missingNote ?? "The video preview isn't ready yet.") : "The preview didn't load."}
               </Typography>
               <Typography sx={{ fontSize: "0.8125rem", color: MUTED, mt: 0.5 }}>{file.ftpPath ? "The original is on the FTP at the path below." : "The original is not on the FTP yet."}</Typography>
             </Box>

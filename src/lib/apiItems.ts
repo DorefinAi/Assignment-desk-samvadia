@@ -1,6 +1,6 @@
 // The backend's item JSON (app/serialize.py item_out) and how it becomes the desk's IntakeItem.
 import { API_URL } from "./api";
-import { AiSuggestion, Attachment, AttachmentKind, DeskEvent, District, DownloadState, Footage, FOOTAGE_STATUSES, FootageSearch, FootageStatus, FtpListing, IntakeItem, ITEM_KINDS, ItemKind, KindCounts, ParsedSlug, Priority, ReviewState, Source, Stage, ThreadMessage } from "@/types/desk";
+import { AiSuggestion, Attachment, AttachmentKind, DeskEvent, District, DownloadState, Footage, FOOTAGE_STATUSES, FootageFile, FootagePreviewState, FootageSearch, FootageStatus, FtpListing, IntakeItem, ITEM_KINDS, ItemKind, KindCounts, ParsedSlug, Priority, ReviewState, Source, Stage, ThreadMessage } from "@/types/desk";
 
 export interface ApiReporter {
   id: string;
@@ -26,10 +26,29 @@ export interface ApiDistrict {
 export interface ApiFootage {
   status: string;
   path: string | null;
-  files?: { name: string; size?: number | null; modified?: string | null }[] | null;
+  files?: ApiFootageFile[] | null;
   bytes?: number | null;
   checked_at?: string | null;
   wait_until?: string | null;
+  /** Previews made so far; missing on an older backend */
+  previews?: { done?: number | null; total?: number | null } | null;
+}
+
+export interface ApiFootageFile {
+  name: string;
+  size?: number | null;
+  modified?: string | null;
+  // Previews; all optional so an older backend still maps
+  key?: string | null;
+  kind?: string | null;
+  width?: number | null;
+  height?: number | null;
+  duration_seconds?: number | null;
+  /** "/items/{item_id}/footage/{key}/thumb", relative to the API */
+  thumb_url?: string | null;
+  /** "/items/{item_id}/footage/{key}/preview": a JPEG for photos, a 480p MP4 for videos */
+  preview_url?: string | null;
+  preview_state?: string | null;
 }
 
 export interface ApiParsed {
@@ -130,9 +149,34 @@ function toParsed(p: ApiParsed | null | undefined): ParsedSlug | null {
   return Object.values(parsed).some((v) => v !== null) ? parsed : null;
 }
 
+/** Media links come relative to the API. They are cookie-authenticated, so they go straight into <img>/<video>. */
+const mediaUrl = (path: string | null | undefined) => (!path ? null : /^(https?:|data:|blob:)/.test(path) ? path : API_URL + path);
+const num = (n: number | null | undefined) => (typeof n === "number" && Number.isFinite(n) && n > 0 ? n : null);
+
+const FOOTAGE_KINDS = ["image", "video", "other"] as const;
+const PREVIEW_STATES: FootagePreviewState[] = ["pending", "done", "failed", "skipped", "expired"];
+
+function toFootageFile(x: ApiFootageFile, folder: string | null): FootageFile {
+  return {
+    name: x.name,
+    bytes: x.size ?? 0,
+    modified: x.modified ?? null,
+    // The full path when the backend sends no key: two folders can each hold a "1.mp4"
+    key: x.key || (folder ? `${folder.replace(/\/+$/, "")}/${x.name}` : x.name),
+    kind: FOOTAGE_KINDS.find((k) => k === x.kind),
+    width: num(x.width),
+    height: num(x.height),
+    durationSec: num(x.duration_seconds),
+    thumbUrl: mediaUrl(x.thumb_url),
+    previewUrl: mediaUrl(x.preview_url),
+    previewState: PREVIEW_STATES.find((p) => p === x.preview_state) ?? null,
+  };
+}
+
 function toFootage(f: ApiFootage | null | undefined): Footage | undefined {
   if (!f || !FOOTAGE_STATUSES.includes(f.status as FootageStatus)) return undefined;
-  const files = (f.files ?? []).map((x) => ({ name: x.name, bytes: x.size ?? 0, modified: x.modified ?? null }));
+  const files = (f.files ?? []).map((x) => toFootageFile(x, f.path ?? null));
+  const total = f.previews?.total;
   return {
     status: f.status as FootageStatus,
     path: f.path ?? null,
@@ -140,6 +184,7 @@ function toFootage(f: ApiFootage | null | undefined): Footage | undefined {
     bytes: f.bytes ?? files.reduce((sum, x) => sum + x.bytes, 0),
     checkedAt: f.checked_at ?? null,
     waitUntil: f.wait_until ?? null,
+    previews: typeof total === "number" ? { done: Math.min(f.previews?.done ?? 0, total), total } : null,
   };
 }
 
@@ -224,10 +269,6 @@ const KINDS: AttachmentKind[] = ["video", "image", "audio", "document"];
 
 // in_storage and on_ftp are both "we have the file"; link_only (a OneDrive link) counts as not downloaded
 const DOWNLOAD_STATE: Record<string, DownloadState> = { in_storage: "downloaded", on_ftp: "downloaded", downloading: "downloading", awaiting_upload: "downloading" };
-
-/** Media links come relative to the API. They are cookie-authenticated, so they go straight into <img>/<video>. */
-const mediaUrl = (path: string | null | undefined) => (!path ? null : /^(https?:|data:|blob:)/.test(path) ? path : API_URL + path);
-const num = (n: number | null | undefined) => (typeof n === "number" && Number.isFinite(n) && n > 0 ? n : null);
 
 function toAttachment(m: ApiMedia): Attachment {
   return {

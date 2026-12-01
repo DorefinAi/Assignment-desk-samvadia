@@ -171,10 +171,26 @@ export interface District {
 export type FootageStatus = "not_checked" | "waiting" | "found" | "not_found" | "manual";
 export const FOOTAGE_STATUSES: FootageStatus[] = ["not_checked", "waiting", "found", "not_found", "manual"];
 
+/** How far the backend has got with a footage file's viewer copy; null on an older backend */
+/** expired: the clip was made but has since been cleared away (only the still is left) */
+export type FootagePreviewState = "pending" | "done" | "failed" | "skipped" | "expired";
+
 export interface FootageFile {
   name: string;
   bytes: number;
   modified: string | null;
+  // Previews; all optional so an older backend (names and sizes only) still works
+  /** Stable id of the file inside the folder; the file's full FTP path when the backend sends none */
+  key?: string;
+  kind?: "image" | "video" | "other";
+  width?: number | null;
+  height?: number | null;
+  durationSec?: number | null;
+  /** Small still for the tile; full URL */
+  thumbUrl?: string | null;
+  /** Viewer copy: a JPEG for photos, a 480p MP4 for videos; full URL */
+  previewUrl?: string | null;
+  previewState?: FootagePreviewState | null;
 }
 
 export interface Footage {
@@ -184,6 +200,8 @@ export interface Footage {
   bytes: number;
   checkedAt: string | null;
   waitUntil: string | null;
+  /** Previews made so far; missing on an older backend */
+  previews?: { done: number; total: number } | null;
 }
 
 /** One row of GET /desk/ftp/browse */

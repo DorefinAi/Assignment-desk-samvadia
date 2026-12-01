@@ -18,8 +18,10 @@ import { DeskContext, DeskContextValue, ReporterOption } from "./deskContext";
 
 const SAVE_AFTER_MS = 700;
 const NO_ITEMS: IntakeItem[] = [];
+const RELOAD_DEBOUNCE_MS = 400;
+const RELOAD_MAX_WAIT_MS = 2000;
 /** Backend event names that mean "an item changed"; any of them reloads the list */
-const EVENT_TYPES = ["item.created", "item.updated", "media.in_storage", "media.on_ftp", "media.failed", "story.ready", "fetch.run"];
+const EVENT_TYPES = ["item.created", "item.updated", "media.in_storage", "media.on_ftp", "media.failed", "story.ready", "fetch.run", "footage.preview"];
 
 type DraftField = keyof StoryDraft;
 /** The desk's draft fields, as the backend's PATCH fields */
@@ -125,10 +127,18 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     // eslint-disable-next-line react-hooks/set-state-in-effect -- state is set when the requests return, not during the effect
     loadLists().catch(fail);
 
+    // Debounced: a burst of events is one reload, 400ms after the last; but a steady stream (footage previews
+    // being made one by one) still reloads at least every 2s, so "Making previews x of y" keeps moving
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let firstAt = 0;
     const reload = () => {
+      const now = Date.now();
+      if (!firstAt) firstAt = now;
       clearTimeout(timer);
-      timer = setTimeout(() => load().catch(() => undefined), 400);
+      timer = setTimeout(() => {
+        firstAt = 0;
+        load().catch(() => undefined);
+      }, Math.max(0, Math.min(RELOAD_DEBOUNCE_MS, firstAt + RELOAD_MAX_WAIT_MS - now)));
     };
     // The live stream needs desk.view and a page; without them only the poll below runs (and skips what it may not read)
     const events = deskView ? new EventSource(`${API_URL}/events?app=desk`, { withCredentials: true }) : null;

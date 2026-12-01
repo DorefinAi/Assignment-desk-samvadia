@@ -1,6 +1,6 @@
 // Dummy intake for the assignment desk. Stands in for the WhatsApp Business and
 // Outlook (Graph) connectors until they are wired to the backend.
-import { ActivityEntry, Attachment, AiSuggestion, DeskEvent, FeedEntry, FetchRun, FtpFolder, IntakeItem, Sender, Source, Stage, ThreadMessage } from "@/types/desk";
+import { ActivityEntry, Attachment, AiSuggestion, DeskEvent, FeedEntry, FetchRun, Footage, FootageFile, FtpFolder, IntakeItem, Sender, Source, Stage, ThreadMessage } from "@/types/desk";
 import { buildSlug, dayOf } from "@/lib/slug";
 import { DEMO_CLIP, DEMO_STILL } from "./demoMedia";
 
@@ -44,6 +44,26 @@ interface Seed {
   /** A story told over several messages; without it the story is one message of rawText */
   thread?: MessageSeed[];
   events?: EventSeed[];
+  /** The story's FTP folder, as a build 1 backend with previews would send it */
+  footage?: Footage;
+}
+
+type FootageSeed = Omit<FootageFile, "bytes" | "modified" | "key"> & { mb: number };
+
+/** A found footage folder; `previews` counts the files whose preview is done */
+function demoFootage(path: string, seeds: FootageSeed[]): Footage {
+  const at = minutesAgo(4);
+  const files = seeds.map(({ mb, ...f }) => ({ ...f, key: f.name, bytes: Math.round(mb * 1024 * 1024), modified: at }));
+  const total = files.filter((f) => f.previewState).length;
+  return {
+    status: "found",
+    path,
+    files,
+    bytes: files.reduce((sum, f) => sum + f.bytes, 0),
+    checkedAt: at,
+    waitUntil: null,
+    previews: { done: files.filter((f) => f.previewState === "done").length, total },
+  };
 }
 
 function makeItem(seed: Seed, receivedAt: string): IntakeItem {
@@ -122,6 +142,14 @@ const SEEDS: [Seed, number][] = [
         confidence: 0.93,
         flags: [{ kind: "verify", text: "Reporter says the commissioner's bite is still to come. Keep the story open for an update." }],
       },
+      // The reporter's FTP folder: three photos and two videos, the second video's preview still being made
+      footage: demoFootage("/JODHPUR/NOVEMBER_2026/30112026/30112026_JDH_RAIN_WATERLOGGING_AV_MAHENDRA_0101", [
+        { name: "1.mp4", kind: "video", mb: 30.2, durationSec: 48, thumbUrl: DEMO_STILL.rain, previewUrl: DEMO_CLIP.rain, previewState: "done" },
+        { name: "2.mp4", kind: "video", mb: 6.3, durationSec: 21, previewState: "pending" },
+        { name: "3.jpeg", kind: "image", mb: 0.3, thumbUrl: DEMO_STILL.street, previewUrl: DEMO_STILL.street, previewState: "done" },
+        { name: "4.jpeg", kind: "image", mb: 0.2, thumbUrl: DEMO_STILL.pump, previewUrl: DEMO_STILL.pump, previewState: "done" },
+        { name: "5.jpeg", kind: "image", mb: 0.3, thumbUrl: DEMO_STILL.road, previewUrl: DEMO_STILL.road, previewState: "done" },
+      ]),
     },
     6,
   ],

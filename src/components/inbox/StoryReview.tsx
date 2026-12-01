@@ -207,6 +207,7 @@ export default function StoryReview({ item, onBack, editing, onEditing, onDecide
                 meta={c.meta}
                 onRecheck={canReview ? () => desk.recheckFootage(item.id) : undefined}
                 onPick={canPickFootage ? () => setPicking(true) : undefined}
+                viewerContainer={pane}
                 sx={{ alignSelf: "flex-start", width: BUBBLE_MAX, ml: 1 }}
               />
             )}
