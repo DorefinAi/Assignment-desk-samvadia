@@ -184,8 +184,12 @@ export default function StoryReview({ item, onBack, editing, onEditing, onDecide
               px: { xs: 1.5, sm: 2, md: "4%" },
               py: 2,
               backgroundColor: c.wall,
-              backgroundImage: `radial-gradient(${c.wallDots} 1px, transparent 1px)`,
-              backgroundSize: "18px 18px",
+              // The doodle wallpaper stays still while the messages scroll over it: "scroll" ties a background to
+              // the scrolling box itself, not to its content ("local" would move it). Checked in the browser.
+              backgroundImage: c.wallpaper,
+              backgroundSize: "400px 400px",
+              backgroundRepeat: "repeat",
+              backgroundAttachment: "scroll",
             }}
           >
             <ThreadView key={item.id} item={item} onRetry={onRetry} viewerContainer={pane} />
