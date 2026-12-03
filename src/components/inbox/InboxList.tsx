@@ -1,6 +1,6 @@
 "use client";
 
-// The chat list: one row per incoming message, newest first. Its filters live in InboxToolbar: in the
+// The chat list: one row per sender per channel (all their stories), newest first. Its filters live in InboxToolbar: in the
 // bar above on a computer, passed in as `header` on a phone. A story with messages this user hasn't read
 // shows WhatsApp's green count; right-click (or the menu key / Shift+F10) on a row opens a small menu for it.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -10,8 +10,8 @@ import { IntakeItem, Source } from "@/types/desk";
 import { useNow } from "@/hooks/useNow";
 import { EmptyState, timeAgo } from "@/components/common/shared";
 import { useDesk } from "@/providers/DeskProvider";
-import { DEFAULT_FILTERS } from "@/types/desk";
 import ChatAvatar from "./ChatAvatar";
+import { groupBySender, SenderGroup } from "./senderGroups";
 import { FootageMark } from "./footageMeta";
 import { ChatColors, useChatColors } from "./chatTheme";
 
@@ -31,8 +31,13 @@ export function visibleItems(items: IntakeItem[], tab: InboxTab, source: SourceF
   return items
     .filter(TAB_MATCH[tab])
     .filter((i) => source === "all" || i.source === source)
-    .filter((i) => !q || [i.draft.headline, i.rawText, i.sender.name, i.chat ?? "", i.subject ?? "", i.draft.slug].some((t) => t.toLowerCase().includes(q)))
+    .filter((i) => !q || [i.draft.headline, i.rawText, i.sender.name, i.sender.contact, i.chat ?? "", i.subject ?? "", i.draft.slug].some((t) => t.toLowerCase().includes(q)))
     .sort((a, b) => new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime());
+}
+
+/** The list's rows: one per sender per channel, built from the visible stories, newest first */
+export function visibleGroups(items: IntakeItem[], tab: InboxTab, source: SourceFilter, query: string) {
+  return groupBySender(visibleItems(items, tab, source, query));
 }
 
 /** The inbox link that opens on one story (the page reads ?item=) */
@@ -43,8 +48,9 @@ interface InboxListProps {
   tab: InboxTab;
   source: SourceFilter;
   query: string;
-  selectedId: string | null;
-  onSelect: (id: string) => void;
+  /** The open sender (a SenderGroup key) */
+  selectedKey: string | null;
+  onSelect: (key: string) => void;
   /** The filters, stacked on top of the list (phones) */
   header?: React.ReactNode;
 }
@@ -64,7 +70,7 @@ const UNREAD_BADGE = "#25d366";
 const srOnly = { position: "absolute", width: "1px", height: "1px", overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap" } as const;
 
 interface RowProps {
-  item: IntakeItem;
+  group: SenderGroup;
   active: boolean;
   /** The row's time, already formatted, so the row only redraws when the text changes */
   time: string;
@@ -74,24 +80,25 @@ interface RowProps {
 }
 
 // Memoized: opening the menu or showing the toast redraws the list, not every row in it
-const Row = React.memo(function Row({ item, active, time, c, onSelect, onMenu }: RowProps) {
-  const unread = item.unreadCount ?? 0;
+const Row = React.memo(function Row({ group, active, time, c, onSelect, onMenu }: RowProps) {
+  const item = group.latest;
+  const unread = group.unread;
   /** When the menu last opened from the keyboard: the browser's own contextmenu event that follows is skipped */
   const keyOpenedAt = useRef(0);
   const atRow = (el: HTMLElement) => {
     const r = el.getBoundingClientRect();
-    onMenu(item.id, r.top + r.height / 2, r.left + 56);
+    onMenu(group.key, r.top + r.height / 2, r.left + 56);
   };
   return (
     <Box
       component="button"
-      onClick={() => onSelect(item.id)}
+      onClick={() => onSelect(group.key)}
       onContextMenu={(e: React.MouseEvent<HTMLElement>) => {
         e.preventDefault();
         if (Date.now() - keyOpenedAt.current < 400) return;
         // A keyboard-made contextmenu event (no pointer) has no useful position: use the row's
         if (e.clientX === 0 && e.clientY === 0) atRow(e.currentTarget);
-        else onMenu(item.id, e.clientY, e.clientX);
+        else onMenu(group.key, e.clientY, e.clientX);
       }}
       onKeyDown={(e: React.KeyboardEvent<HTMLElement>) => {
         if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
@@ -128,10 +135,20 @@ const Row = React.memo(function Row({ item, active, time, c, onSelect, onMenu }:
           <Typography sx={{ fontSize: "1rem", fontWeight: unread ? 700 : 400, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             {item.sender.name}
           </Typography>
+          {!item.reporterId && (
+            <Box component="span" sx={{ flexShrink: 0, px: 0.75, height: 18, display: "inline-flex", alignItems: "center", borderRadius: "6px", border: "1px solid", borderColor: "divider", color: c.meta, fontSize: "0.6875rem", fontWeight: 600 }}>
+              Unknown sender
+            </Box>
+          )}
           <Typography sx={{ fontSize: "0.7rem", color: unread ? c.unread : c.meta, fontWeight: unread ? 600 : 400, flexShrink: 0 }}>{time}</Typography>
         </Box>
         <Box sx={{ display: "flex", alignItems: "center", gap: 1, minHeight: 20 }}>
           <Typography sx={{ fontSize: "0.85rem", color: c.meta, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            {group.items.length > 1 && (
+              <Box component="span" sx={{ fontWeight: 600, color: "text.primary", mr: 0.5 }}>
+                {group.items.length} stories ·
+              </Box>
+            )}
             {item.draft.headline}
           </Typography>
           <FootageMark footage={item.footage} />
@@ -156,7 +173,7 @@ interface MenuAt {
   left: number;
 }
 
-export default function InboxList({ items, tab, source, query, selectedId, onSelect, header }: InboxListProps) {
+export default function InboxList({ items, tab, source, query, selectedKey, onSelect, header }: InboxListProps) {
   const c = useChatColors();
   const now = useNow(30000);
   const { filters, setFilters, markRead, markUnread } = useDesk();
@@ -165,7 +182,7 @@ export default function InboxList({ items, tab, source, query, selectedId, onSel
   const [toast, setToast] = useState<string | null>(null);
 
   const q = query.trim().toLowerCase();
-  const visible = useMemo(() => visibleItems(items, tab, source, query), [items, tab, source, query]);
+  const visible = useMemo(() => visibleGroups(items, tab, source, query), [items, tab, source, query]);
 
   // The page's select changes every render; rows get one stable callback that always calls the latest
   const selectRef = useRef(onSelect);
@@ -176,13 +193,15 @@ export default function InboxList({ items, tab, source, query, selectedId, onSel
   const openMenu = useCallback((id: string, top: number, left: number) => setMenu({ id, top, left }), []);
 
   // The story as it is now, not as it was when the menu opened (a reload may have changed its count)
-  const menuItem = menu ? (items.find((i) => i.id === menu.id) ?? null) : null;
-  const menuUnread = (menuItem?.unreadCount ?? 0) > 0;
+  const menuGroup = menu ? (visible.find((g) => g.key === menu.id) ?? null) : null;
+  const menuItem = menuGroup?.latest ?? null;
+  const menuUnread = (menuGroup?.unread ?? 0) > 0;
   const closeMenu = () => setMenu(null);
   const toggleRead = () => {
-    if (menuItem) {
-      if (menuUnread) markRead(menuItem.id);
-      else markUnread(menuItem.id);
+    if (menuGroup) {
+      if (menuUnread) {
+        for (const i of menuGroup.items) if ((i.unreadCount ?? 0) > 0) markRead(i.id);
+      } else markUnread(menuGroup.latest.id);
     }
     closeMenu();
   };
@@ -211,15 +230,15 @@ export default function InboxList({ items, tab, source, query, selectedId, onSel
             hint={q ? "Try the sender's name or a word from the message." : filtered ? "Widen the filter to see more." : tab === "review" ? "New WhatsApp messages and emails show up here." : "Stories move here once they are reviewed."}
             action={
               !q && filtered ? (
-                <Button variant="outlined" onClick={() => setFilters({ range: DEFAULT_FILTERS.range, district: null })} sx={{ borderColor: "divider", color: "text.primary" }}>
+                <Button variant="outlined" onClick={() => setFilters({ range: "today", district: null })} sx={{ borderColor: "divider", color: "text.primary" }}>
                   Show any time, all districts
                 </Button>
               ) : undefined
             }
           />
         )}
-        {visible.map((item) => (
-          <Row key={item.id} item={item} active={item.id === selectedId} time={stamp(item.receivedAt, now)} c={c} onSelect={selectRow} onMenu={openMenu} />
+        {visible.map((group) => (
+          <Row key={group.key} group={group} active={group.key === selectedKey} time={stamp(group.latest.receivedAt, now)} c={c} onSelect={selectRow} onMenu={openMenu} />
         ))}
       </Box>
 

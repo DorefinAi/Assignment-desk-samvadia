@@ -85,11 +85,11 @@ export default function DeskLayout({ children }: { children: React.ReactNode }) 
 
   return (
     <DeskProvider reviewer={session.username} access={access}>
-      <Box sx={{ display: "flex", flexDirection: "column", height: "100dvh", backgroundColor: "background.default", color: "text.primary" }}>
+      <Box sx={{ display: "flex", flexDirection: "column", position: "fixed", inset: 0, overflow: "hidden", backgroundColor: "background.default", color: "text.primary" }}>
         <TopBar session={session} onLogout={signOut} />
         <Box sx={{ flex: 1, minHeight: 0, minWidth: 0, display: "flex", flexDirection: "column" }}>
           <DeskHeader />
-          <Box component="main" sx={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
+          <Box component="main" sx={{ flex: 1, minHeight: 0, overflowY: "auto", position: "relative" }}>
             {canOpen(access, pathname) ? children : <BlockedPage label={pageLabel(pathname)} home={home} />}
           </Box>
         </Box>

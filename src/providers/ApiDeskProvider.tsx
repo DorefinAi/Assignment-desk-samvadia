@@ -40,8 +40,11 @@ const PATCH_FIELD: Partial<Record<DraftField, string>> = { headline: "headline",
 
 /** GET /desk/items query for the inbox filters (contract section 2). An older backend ignores the new parameters.
  *  full=true (text, files, messages) only for someone who can open the inbox; the backend refuses it otherwise. */
+/** The backend's largest page */
+const PAGE = 200;
+
 function itemsQuery(filters: InboxFilters, full: boolean): string {
-  const q = new URLSearchParams({ limit: "200", kind: filters.kind });
+  const q = new URLSearchParams({ limit: String(PAGE), kind: filters.kind });
   if (full) q.set("full", "true");
   const { from, to } = rangeWindow(filters);
   if (from !== null) q.set("from", toIstIso(from));
@@ -72,7 +75,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
   const [runs, setRuns] = useState<FetchRun[]>([]);
   const [users, setUsers] = useState<DeskUser[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
-  const [filters, setFilterState] = useState<InboxFilters>(DEFAULT_FILTERS);
+  const [filters, setFilterState] = useState<InboxFilters>(() => ({ ...DEFAULT_FILTERS, range: "today" }));
   const [kindCounts, setKindCounts] = useState<KindCounts | null>(null);
   const [districts, setDistricts] = useState<District[]>([]);
   const filtersRef = useRef(filters);
@@ -127,7 +130,23 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     const seq = ++loadSeq.current;
     // None of the pages built from the story list: don't ask (the backend would refuse it)
     if (!storiesAllowed) return;
-    const res = await api<ApiItemList>(`/desk/items?${itemsQuery(current, detailAllowed)}`);
+    // The backend sends at most 200 a page; keep asking for older ones until a short page. "before" is a millisecond
+    // past the oldest so far: stories received in that same second come again (and are skipped by id) rather than
+    // falling between two pages; WhatsApp times are whole seconds. Nothing missed (owner, 2 Dec 2026).
+    const query = itemsQuery(current, detailAllowed);
+    const res = await api<ApiItemList>(`/desk/items?${query}`);
+    let page = res.items;
+    const seen = new Set(page.map((r) => r.id));
+    let last = res.items;
+    for (let n = 0; n < 50 && page.length > 0 && last.length >= PAGE; n++) {
+      const oldest = page.reduce((m, r) => (r.received_at < m ? r.received_at : m), page[0].received_at);
+      const before = new Date(new Date(oldest).getTime() + 1).toISOString();
+      last = (await api<ApiItemList>(`/desk/items?${query}&before=${encodeURIComponent(before)}`)).items;
+      if (seq !== loadSeq.current) return;
+      page = last.filter((r) => !seen.has(r.id));
+      page.forEach((r) => seen.add(r.id));
+      res.items = res.items.concat(page);
+    }
     if (seq !== loadSeq.current) return;
     const counts = toKindCounts(res.kind_counts);
     setKindCounts(counts);

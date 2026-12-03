@@ -81,3 +81,18 @@ export function matchesFilters(item: { receivedAt: string; kind?: string; distri
   if (filters.district && item.district !== undefined && item.district?.code !== filters.district) return false;
   return true;
 }
+
+/** The filter for one whole IST day ("2026-12-02") */
+export function dayFilter(day: string): Pick<InboxFilters, "range" | "customFrom" | "customTo"> {
+  const next = toIstLocal(fromIstLocal(`${day}T00:00`) + 86400000).slice(0, 10);
+  return { range: "custom", customFrom: `${day}T00:00`, customTo: `${next}T00:00` };
+}
+
+/** The IST day a filter covers when it is exactly one day ("today" counts), else null */
+export function dayOfFilter(filters: Pick<InboxFilters, "range" | "customFrom" | "customTo">, today: string): string | null {
+  if (filters.range === "today") return today;
+  if (filters.range !== "custom") return null;
+  const day = filters.customFrom.slice(0, 10);
+  const want = dayFilter(day);
+  return filters.customFrom === want.customFrom && filters.customTo === want.customTo ? day : null;
+}

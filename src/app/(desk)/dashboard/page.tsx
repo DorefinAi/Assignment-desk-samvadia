@@ -13,7 +13,7 @@ import { dayOf } from "@/lib/slug";
 import { OUTLOOK_MAILBOX, WHATSAPP_ACCOUNT } from "@/data/intakeData";
 import { IntakeItem, Source } from "@/types/desk";
 import { HourlyChart, isReporter, Leaderboard } from "@/components/dashboard/ReporterCharts";
-import DayPicker from "@/components/dashboard/DayPicker";
+import DeskFilterRow from "@/components/common/DeskFilterRow";
 import { EmptyState, listFrameSx, Panel, SOURCE_META, timeAgo } from "@/components/common/shared";
 
 interface StatCard {
@@ -43,7 +43,16 @@ export default function DashboardPage() {
 
   const lastRun = (source: string) => runs.find((r) => r.source === source);
   const ago = (iso?: string) => (iso ? timeAgo(iso, now) : "not yet");
-  const onDay = items.filter((i) => dayOf(i.receivedAt) === day);
+  const [query, setQuery] = useState("");
+  const [sourceFilter, setSourceFilter] = useState<Source | "all">("all");
+  const [district, setDistrict] = useState<string | null>(null);
+  const q = query.trim().toLowerCase();
+  const districtsOnDay = Array.from(new Map(items.filter((i) => dayOf(i.receivedAt) === day && i.district).map((i) => [i.district!.code, i.district!.name])).entries()).sort((a, b) => a[1].localeCompare(b[1]));
+  const onDay = items
+    .filter((i) => dayOf(i.receivedAt) === day)
+    .filter((i) => sourceFilter === "all" || i.source === sourceFilter)
+    .filter((i) => !district || i.district?.code === district)
+    .filter((i) => !q || [i.sender.name, i.draft.headline, i.draft.slug, i.rawText, i.subject ?? ""].some((t) => t.toLowerCase().includes(q)));
   const daysWithIntake = new Set(items.map((i) => dayOf(i.receivedAt)));
   const foldersOnDay = folders.filter((f) => dayOf(f.createdAt) === day);
   const downloading = onDay.reduce((n, i) => n + i.attachments.filter((a) => a.state === "downloading").length, 0);
@@ -73,13 +82,40 @@ export default function DashboardPage() {
           {isToday ? "Today" : longDate(day)}
           {isToday && <Box component="span" sx={{ color: "text.secondary", fontWeight: 500 }}> · {longDate(day)}</Box>}
         </Typography>
-        <Box sx={{ ml: "auto", display: "flex", alignItems: "center", gap: 1 }}>
-          {!isToday && (
-            <Button size="small" onClick={() => setPicked(null)} sx={{ color: "text.primary", minHeight: 32 }}>
-              Back to today
-            </Button>
-          )}
-          <DayPicker value={day} max={today} marked={daysWithIntake} onChange={(d) => setPicked(d === today ? null : d)} />
+        <Box sx={{ ml: "auto", display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}>
+          <DeskFilterRow
+            query={query}
+            onQuery={setQuery}
+            searchLabel="Search the overview"
+            day={day}
+            today={today}
+            onDay={(d) => setPicked(!d || d === today ? null : d)}
+            marked={daysWithIntake}
+            activeFilters={(sourceFilter !== "all" ? 1 : 0) + (district ? 1 : 0)}
+            filters={
+              <Box sx={{ display: "flex", flexDirection: "column", gap: 1.25 }}>
+                <Typography sx={{ fontSize: "0.75rem", fontWeight: 600 }}>Source</Typography>
+                <Box sx={{ display: "flex", gap: 0.75 }}>
+                  {(["all", "whatsapp", "outlook"] as const).map((s) => (
+                    <Button key={s} size="small" variant={sourceFilter === s ? "contained" : "outlined"} onClick={() => setSourceFilter(s)} sx={sourceFilter === s ? { height: 30 } : { height: 30, borderColor: "divider", color: "text.primary" }}>
+                      {s === "all" ? "All" : SOURCE_META[s].label}
+                    </Button>
+                  ))}
+                </Box>
+                {districtsOnDay.length > 0 && (
+                  <>
+                    <Typography sx={{ fontSize: "0.75rem", fontWeight: 600 }}>District</Typography>
+                    <Box component="select" aria-label="District" value={district ?? ""} onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setDistrict(e.target.value || null)} sx={{ height: 34, px: 1, borderRadius: "8px", border: "1px solid", borderColor: "divider", fontFamily: "inherit", fontSize: "0.8125rem", backgroundColor: "background.paper", color: "text.primary" }}>
+                      <option value="">All districts</option>
+                      {districtsOnDay.map(([code, name]) => (
+                        <option key={code} value={code}>{name}</option>
+                      ))}
+                    </Box>
+                  </>
+                )}
+              </Box>
+            }
+          />
         </Box>
       </Box>
 

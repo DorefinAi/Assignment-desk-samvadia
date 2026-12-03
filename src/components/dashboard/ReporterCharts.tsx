@@ -2,10 +2,10 @@
 
 // Stories sent by reporters and stringers on one day: when they came in, and who
 // sent them. Press releases and agencies are left out; they are not reporters.
-import React from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import { Box, Tooltip, Typography } from "@mui/material";
-import { ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { IntakeItem, Source } from "@/types/desk";
 import { EmptyState, Panel, SOURCE_META, timeAgo } from "@/components/common/shared";
 
@@ -131,6 +131,7 @@ const initials = (name: string) =>
     .toUpperCase();
 
 export function Leaderboard({ items, now, limit = 6 }: { items: IntakeItem[]; now: number; limit?: number }) {
+  const [expanded, setExpanded] = useState(false);
   const byName = new Map<string, Row>();
   for (const item of items) {
     if (item.source === "portal") continue;
@@ -143,7 +144,7 @@ export function Leaderboard({ items, now, limit = 6 }: { items: IntakeItem[]; no
   const total = (r: Row) => r.whatsapp + r.outlook;
   // Most stories first; on a tie, whoever filed most recently
   const all = [...byName.values()].sort((a, b) => total(b) - total(a) || b.approved - a.approved || b.lastAt.localeCompare(a.lastAt));
-  const rows = all.slice(0, limit);
+  const rows = expanded ? all : all.slice(0, limit);
   const most = Math.max(1, ...rows.map(total));
 
   return (
@@ -185,10 +186,13 @@ export function Leaderboard({ items, now, limit = 6 }: { items: IntakeItem[]; no
               </Box>
             </Box>
           ))}
-          {all.length > rows.length && (
-            <Typography sx={{ px: 2, py: 1, borderTop: "1px solid", borderColor: "divider", fontSize: "0.6875rem", color: "text.secondary" }}>
-              and {plural(all.length - rows.length, "more reporter")}
-            </Typography>
+          {all.length > limit && (
+            <Box component="li" sx={{ borderTop: "1px solid", borderColor: "divider" }}>
+              <Box component="button" onClick={() => setExpanded((v) => !v)} aria-expanded={expanded} sx={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "center", gap: 0.5, py: 1, border: 0, background: "none", fontFamily: "inherit", fontSize: "0.75rem", fontWeight: 600, color: "text.primary", cursor: "pointer", "&:hover": { backgroundColor: "action.hover" } }}>
+                {expanded ? "Show less" : `Show more (${all.length - limit})`}
+                <ChevronDown size={14} style={{ transform: expanded ? "rotate(180deg)" : undefined }} aria-hidden />
+              </Box>
+            </Box>
           )}
         </Box>
       )}

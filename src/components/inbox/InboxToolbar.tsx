@@ -5,12 +5,15 @@
 // into one "Filters" button so the row never wraps. On a phone they stack at the top of the list.
 // The state lives in the inbox page and DeskProvider; this only places it.
 import React, { useState } from "react";
-import { Box, IconButton, InputAdornment, InputBase, Popover, Tooltip, useMediaQuery, useTheme } from "@mui/material";
-import { ArrowLeft, Search, SlidersHorizontal, X } from "lucide-react";
+import { Box, IconButton, InputAdornment, InputBase, Tooltip, useMediaQuery, useTheme } from "@mui/material";
+import { ArrowLeft, Search, X } from "lucide-react";
 import { IntakeItem } from "@/types/desk";
 import { SOURCE_META } from "@/components/common/shared";
 import { useDesk } from "@/providers/DeskProvider";
+import { useNow } from "@/hooks/useNow";
 import InboxFilterBar from "./InboxFilterBar";
+import DeskFilterRow from "@/components/common/DeskFilterRow";
+import { dayFilter, dayOfFilter, toIstLocal } from "@/lib/ist";
 import { InboxTab, SourceFilter, TAB_MATCH } from "./InboxList";
 import { pillSx, useChatColors } from "./chatTheme";
 
@@ -72,97 +75,43 @@ function StatusTabs({ items, tab, onTab }: Pick<InboxToolbarProps, "items" | "ta
 
 const Divider = () => <Box aria-hidden sx={{ width: "1px", height: 24, flexShrink: 0, mx: 0.75, backgroundColor: "divider" }} />;
 
-/** The list filters behind one button, for a bar too narrow to show them */
-function FiltersButton() {
-  const c = useChatColors();
-  const { filters } = useDesk();
-  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  const active = (filters.kind !== "story" ? 1 : 0) + (filters.range !== "any" ? 1 : 0) + (filters.district ? 1 : 0);
-  return (
-    <>
-      <Box component="button" onClick={(e: React.MouseEvent<HTMLElement>) => setAnchor(e.currentTarget)} aria-haspopup="dialog" aria-expanded={!!anchor} sx={pillSx(c, active > 0)}>
-        <SlidersHorizontal size={13} aria-hidden />
-        Filters
-        {active > 0 && (
-          <Box component="span" sx={{ fontWeight: 500, opacity: 0.8, fontVariantNumeric: "tabular-nums" }}>
-            {active}
-          </Box>
-        )}
-      </Box>
-      <Popover
-        open={!!anchor}
-        anchorEl={anchor}
-        onClose={() => setAnchor(null)}
-        anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
-        slotProps={{ paper: { role: "dialog", "aria-label": "List filters", sx: { mt: 0.75, p: 1.5, borderRadius: "12px" } } }}
-      >
-        <InboxFilterBar stacked />
-      </Popover>
-    </>
-  );
-}
-
-function SearchField({ query, onQuery }: Pick<InboxToolbarProps, "query" | "onQuery">) {
-  const c = useChatColors();
-  return (
-    <InputBase
-      type="search"
-      placeholder="Search name, slug, text…"
-      value={query}
-      onChange={(e) => onQuery(e.target.value)}
-      onKeyDown={(e) => e.key === "Escape" && onQuery("")}
-      inputProps={{ "aria-label": "Search intake" }}
-      startAdornment={
-        <InputAdornment position="start" sx={{ color: c.meta, mr: 0.75 }}>
-          <Search size={15} aria-hidden />
-        </InputAdornment>
-      }
-      endAdornment={
-        query ? (
-          <InputAdornment position="end">
-            <IconButton size="small" onClick={() => onQuery("")} aria-label="Clear search" sx={{ color: c.meta, mr: -0.5 }}>
-              <X size={14} />
-            </IconButton>
-          </InputAdornment>
-        ) : null
-      }
-      sx={{
-        ml: "auto",
-        flex: "1 1 240px",
-        minWidth: 130,
-        maxWidth: 300,
-        height: 34,
-        pl: 1.5,
-        pr: 1,
-        borderRadius: "17px",
-        border: "1px solid",
-        borderColor: "divider",
-        backgroundColor: "background.paper",
-        fontSize: "0.8125rem",
-        "&.Mui-focused": { borderColor: "text.primary" },
-        // The browser's own clear button doubles ours
-        "& input::-webkit-search-cancel-button": { display: "none" },
-      }}
-    />
-  );
-}
-
 /** Computers: one row under the main nav, in place of the page's description line */
-export function InboxTopBar({ items, tab, onTab, source, onSource, query, onQuery }: InboxToolbarProps) {
+export function InboxTopBar({ items, tab, onTab, source, onSource }: InboxToolbarProps) {
   const theme = useTheme();
   const roomy = useMediaQuery(theme.breakpoints.up("lg"), { noSsr: true });
+  const { filters, setFilters } = useDesk();
+  const now = useNow(60000); // the date button says Today; refreshed each minute so it rolls over at midnight
+  const today = toIstLocal(now).slice(0, 10);
+  const day = dayOfFilter(filters, today);
+  const activeFilters = (filters.kind !== "story" ? 1 : 0) + (filters.range !== "any" && !day ? 1 : 0) + (filters.district ? 1 : 0);
   return (
     <Box
       role="toolbar"
       aria-label="Intake filters"
-      sx={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 0.75, height: 52, px: 2, overflow: "hidden", borderBottom: "1px solid", borderColor: "divider", backgroundColor: "background.default" }}
+      sx={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 1, minHeight: 60, px: 2, py: 1, borderBottom: "1px solid", borderColor: "divider", backgroundColor: "background.default" }}
     >
-      <SourcePills source={source} onSource={onSource} short={!roomy} />
-      <Divider />
-      {roomy ? <InboxFilterBar /> : <FiltersButton />}
-      <Divider />
-      <StatusTabs items={items} tab={tab} onTab={onTab} />
-      <SearchField query={query} onQuery={onQuery} />
+      {/* Sources and review tabs scroll sideways when the window is narrow; the filters on the right always show */}
+      <Box sx={{ flex: "1 1 auto", minWidth: 0, display: "flex", alignItems: "center", gap: 0.75, overflowX: "auto", scrollbarWidth: "none" }}>
+        <SourcePills source={source} onSource={onSource} short={!roomy} />
+        <Divider />
+        <StatusTabs items={items} tab={tab} onTab={onTab} />
+      </Box>
+      <DeskFilterRow
+        day={day}
+        today={today}
+        onDay={(d) => setFilters(d ? dayFilter(d) : { range: "any", customFrom: "", customTo: "" })}
+        activeFilters={activeFilters}
+        filters={
+          <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+            <InboxFilterBar stacked />
+            {(day || filters.range !== "any" || filters.district || filters.kind !== "story") && (
+              <Box component="button" onClick={() => setFilters({ range: "today", customFrom: "", customTo: "", district: null, kind: "story" })} sx={{ alignSelf: "flex-start", border: 0, background: "none", p: 0.5, fontFamily: "inherit", fontSize: "0.75rem", fontWeight: 600, color: "text.secondary", cursor: "pointer", textDecoration: "underline" }}>
+                Clear filters
+              </Box>
+            )}
+          </Box>
+        }
+      />
     </Box>
   );
 }
@@ -214,6 +163,38 @@ export function InboxStackedFilters({ items, tab, onTab, source, onSource, query
       <Box sx={{ overflowX: "auto", scrollbarWidth: "none" }}>
         <StatusTabs items={items} tab={tab} onTab={onTab} />
       </Box>
+    </Box>
+  );
+}
+
+/** Computers: the search at the top of the chat list, under the source tabs, as in WhatsApp Web */
+export function ListSearch({ query, onQuery }: Pick<InboxToolbarProps, "query" | "onQuery">) {
+  const c = useChatColors();
+  return (
+    <Box sx={{ px: 1.5, py: 1 }}>
+      <InputBase
+        type="search"
+        placeholder="Search name, slug, text"
+        value={query}
+        onChange={(e) => onQuery(e.target.value)}
+        onKeyDown={(e) => e.key === "Escape" && onQuery("")}
+        inputProps={{ "aria-label": "Search intake" }}
+        startAdornment={
+          <InputAdornment position="start" sx={{ color: c.meta, mr: 0.75 }}>
+            <Search size={15} aria-hidden />
+          </InputAdornment>
+        }
+        endAdornment={
+          query ? (
+            <InputAdornment position="end">
+              <IconButton size="small" onClick={() => onQuery("")} aria-label="Clear search" sx={{ mr: -0.5 }}>
+                <X size={14} />
+              </IconButton>
+            </InputAdornment>
+          ) : null
+        }
+        sx={{ width: "100%", height: 36, pl: 1.5, pr: 1, borderRadius: "8px", backgroundColor: c.bar, fontSize: "0.8125rem", border: "1px solid transparent", "&.Mui-focused": { borderColor: "text.primary" }, "& input::-webkit-search-cancel-button": { display: "none" } }}
+      />
     </Box>
   );
 }

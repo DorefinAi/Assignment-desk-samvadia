@@ -10,13 +10,14 @@ import { Check, ChevronDown, Copy, File, FileImage, FileVideo, FolderSearch, Ima
 import { Attachment, Footage, FootageFile, IntakeItem } from "@/types/desk";
 import { istClock, istStamp } from "@/lib/ist";
 import { MONO } from "@/components/common/shared";
-import { useNow } from "@/hooks/useNow";
 import { FootageTag, megabytes } from "./footageMeta";
 import { MediaTile } from "./MediaGrid";
 import MediaViewer, { ViewerEntry } from "./MediaViewer";
 import { duration, fileExt, sizeLabel } from "./threadModel";
 
 interface FootagePanelProps {
+  /** No frame of its own, for use inside a story card */
+  flat?: boolean;
   item: IntakeItem;
   footage: Footage;
   /** Secondary text colour of the surface it sits on */
@@ -157,9 +158,8 @@ const FootageTiles = React.memo(function FootageTiles({ tiles, meta, onOpen }: F
   );
 });
 
-function hint(item: IntakeItem, f: Footage, now: number): string | null {
+function hint(item: IntakeItem, f: Footage): string | null {
   const until = f.waitUntil ? istClock(f.waitUntil) : null;
-  const stillOpen = f.waitUntil ? new Date(f.waitUntil).getTime() > now : false;
   switch (f.status) {
     case "not_checked":
       return !item.reporterSlug || !item.district ? "Nothing to match on: no reporter slug or district. Pick the folder by hand if there is footage." : "Not checked yet.";
@@ -168,21 +168,20 @@ function hint(item: IntakeItem, f: Footage, now: number): string | null {
     case "not_found":
       return "No matching folder turned up in time. Re-check, or pick the folder by hand.";
     case "found":
-      return stillOpen && until ? `Files can still arrive; the list updates until ${until}.` : null;
+      return null;
     default:
       return null;
   }
 }
 
-export default function FootagePanel({ item, footage, meta, onRecheck, onPick, viewerContainer, sx }: FootagePanelProps) {
+export default function FootagePanel({ item, footage, meta, onRecheck, onPick, viewerContainer, sx, flat = false }: FootagePanelProps) {
   const [checking, setChecking] = useState(false);
   const [copied, setCopied] = useState(false);
   /** The plain file list under the tiles; folded away until asked for */
   const [listOpen, setListOpen] = useState(false);
   /** The file open in the viewer, by key, so a refetch that adds stills keeps the same file open */
   const [openKey, setOpenKey] = useState<string | null>(null);
-  const now = useNow(60000);
-  const note = hint(item, footage, now);
+  const note = hint(item, footage);
 
   useEffect(() => {
     if (!copied) return;
@@ -245,7 +244,7 @@ export default function FootagePanel({ item, footage, meta, onRecheck, onPick, v
   const quietButton = { borderColor: "divider", color: "text.primary" };
 
   return (
-    <Box component="section" aria-labelledby={`footage-${item.id}`} sx={{ borderRadius: "12px", border: "1px solid", borderColor: "divider", backgroundColor: "background.paper", color: "text.primary", px: 2, py: 1.5, ...sx }}>
+    <Box component="section" aria-labelledby={`footage-${item.id}`} sx={{ ...(flat ? {} : { borderRadius: "12px", border: "1px solid", borderColor: "divider", backgroundColor: "background.paper" }), color: "text.primary", px: 2, py: 1.5, ...sx }}>
       <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
         <Typography id={`footage-${item.id}`} component="h3" sx={{ fontSize: "0.875rem", fontWeight: 600 }}>
           Footage

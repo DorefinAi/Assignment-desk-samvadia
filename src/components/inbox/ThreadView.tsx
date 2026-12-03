@@ -4,9 +4,10 @@
 // group: the name once on top, bubbles 3px apart, the tail on the first. Photos and videos sent back to
 // back become one album with the captions under it. Date dividers and the desk's own actions sit between
 // the groups at the time they happened. Every photo and video opens in one shared viewer.
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useContext, useMemo, useState } from "react";
 import { Box, ButtonBase, Typography } from "@mui/material";
 import { Mail } from "lucide-react";
+import RichText from "./RichText";
 import { Attachment, DeskEvent, IntakeItem } from "@/types/desk";
 import { Album, FileRows } from "./MediaGrid";
 import MediaViewer, { ViewerEntry } from "./MediaViewer";
@@ -46,7 +47,10 @@ function Stamp({ at, c }: { at: string; c: ChatColors }) {
   );
 }
 
-const bubbleSx = (c: ChatColors, first: boolean) => ({
+/** Inside a story card the messages sit flat in the card instead of in their own bubbles */
+const Flat = React.createContext(false);
+
+const bubbleSx = (c: ChatColors, first: boolean, flat = false) => flat ? { position: "relative", width: "100%", color: "text.primary" } : ({
   position: "relative",
   width: "fit-content",
   maxWidth: "100%",
@@ -61,14 +65,15 @@ const bubbleSx = (c: ChatColors, first: boolean) => ({
   }),
 });
 
-function TextBubble({ block, first, onRetry, c }: { block: TextBlock; first: boolean; onRetry?: (id: string) => void; c: ChatColors }) {
+function TextBubble({ block, first, onRetry, highlight, c }: { block: TextBlock; first: boolean; onRetry?: (id: string) => void; highlight: string; c: ChatColors }) {
   const [full, setFull] = useState(false);
+  const flat = useContext(Flat);
   const { message, files, subjectChange } = block;
   const quoted = message.text.trim() !== "" && message.text.trim() !== message.bodyText.trim();
   const text = (full ? message.text : message.bodyText).trim();
   const stampInText = text !== "" && !quoted && files.length === 0;
   return (
-    <Box sx={{ ...bubbleSx(c, first), px: 1.125, pt: 0.75, pb: 0.75 }}>
+    <Box sx={{ ...bubbleSx(c, first, flat), px: 1.125, pt: 0.75, pb: 0.75 }}>
       {subjectChange && (
         <Box sx={{ display: "flex", alignItems: "flex-start", gap: 0.75, width: "fit-content", maxWidth: "100%", mb: 0.5, px: 0.875, py: 0.25, borderRadius: "5px", backgroundColor: c.bubbleInset, color: c.meta, fontSize: "0.75rem", lineHeight: "18px" }}>
           <Mail size={12} aria-hidden style={{ flexShrink: 0, marginTop: 3 }} />
@@ -80,7 +85,7 @@ function TextBubble({ block, first, onRetry, c }: { block: TextBlock; first: boo
       )}
       {text !== "" && (
         <Typography component="div" sx={{ ...TEXT, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
-          {text}
+          <RichText text={text} highlight={highlight} />
           {stampInText && <Stamp at={message.receivedAt} c={c} />}
         </Typography>
       )}
@@ -109,7 +114,8 @@ function TextBubble({ block, first, onRetry, c }: { block: TextBlock; first: boo
   );
 }
 
-function AlbumBubble({ block, first, onOpen, onRetry, c }: { block: AlbumBlock; first: boolean; onOpen: (file: Attachment) => void; onRetry?: (id: string) => void; c: ChatColors }) {
+function AlbumBubble({ block, first, onOpen, onRetry, highlight, c }: { block: AlbumBlock; first: boolean; onOpen: (file: Attachment) => void; onRetry?: (id: string) => void; highlight: string; c: ChatColors }) {
+  const flat = useContext(Flat);
   // No caption: the time sits on the photo, the way WhatsApp shows it
   const overlay = !block.caption && (
     <Typography component="time" dateTime={block.at} sx={{ position: "absolute", right: 6, bottom: 6, px: 0.75, borderRadius: "8px", backgroundColor: "rgba(0, 0, 0, 0.45)", color: "#fff", fontSize: "0.6875rem", lineHeight: "18px", fontVariantNumeric: "tabular-nums", pointerEvents: "none" }}>
@@ -117,7 +123,7 @@ function AlbumBubble({ block, first, onOpen, onRetry, c }: { block: AlbumBlock; 
     </Typography>
   );
   return (
-    <Box sx={{ ...bubbleSx(c, first), p: "3px" }}>
+    <Box sx={{ ...bubbleSx(c, first, flat), p: "3px" }}>
       {block.files.length > 0 && (
         <Box sx={{ mb: "3px" }}>
           <FileRows files={block.files} onRetry={onRetry} />
@@ -126,7 +132,7 @@ function AlbumBubble({ block, first, onOpen, onRetry, c }: { block: AlbumBlock; 
       <Album tiles={block.tiles} onOpen={onOpen} overlay={overlay} />
       {block.caption && (
         <Typography component="div" sx={{ ...TEXT, maxWidth: 343, px: 0.75, pt: 0.5, pb: 0.25, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
-          {block.caption}
+          <RichText text={block.caption} highlight={highlight} />
           <Stamp at={block.at} c={c} />
         </Typography>
       )}
@@ -136,19 +142,20 @@ function AlbumBubble({ block, first, onOpen, onRetry, c }: { block: AlbumBlock; 
 
 // Memoized: paging the viewer changes only ThreadView's `open`, and every prop here is stable across that
 // (group from the thread memo, onOpen a callback, c a constant), so the rows of a long thread are not redrawn
-const Group = React.memo(function Group({ group, name, onOpen, onRetry, c }: { group: MessageGroup; name: string; onOpen: (file: Attachment) => void; onRetry?: (id: string) => void; c: ChatColors }) {
+const Group = React.memo(function Group({ group, name, hideName, onOpen, onRetry, highlight, c }: { group: MessageGroup; name: string; hideName?: boolean; onOpen: (file: Attachment) => void; onRetry?: (id: string) => void; highlight: string; c: ChatColors }) {
+  const flat = useContext(Flat);
   return (
-    <Box component="article" aria-label={group.reply ? `${name}, reply` : name} sx={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "3px", maxWidth: BUBBLE_MAX, ml: 1 }}>
-      <Typography component="h3" title={group.senderContact || undefined} sx={{ ml: 0.5, mb: "1px", fontSize: "0.78125rem", fontWeight: 600, lineHeight: 1.4, color: c.name[group.source] }}>
+    <Box component="article" aria-label={group.reply ? `${name}, reply` : name} sx={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "3px", ...(flat ? { px: 0.75 } : { maxWidth: BUBBLE_MAX, ml: 1 }) }}>
+      {!hideName && <Typography component="h3" title={group.senderContact || undefined} sx={{ ml: 0.5, mb: "1px", fontSize: "0.78125rem", fontWeight: 600, lineHeight: 1.4, color: c.name[group.source] }}>
         {name}
         {group.reply && (
           <Box component="span" sx={{ ml: 0.75, fontWeight: 500, fontSize: "0.6875rem", color: c.meta }}>
             reply
           </Box>
         )}
-      </Typography>
+      </Typography>}
       {group.blocks.map((block, i) =>
-        block.type === "text" ? <TextBubble key={block.key} block={block} first={i === 0} onRetry={onRetry} c={c} /> : <AlbumBubble key={block.key} block={block} first={i === 0} onOpen={onOpen} onRetry={onRetry} c={c} />
+        block.type === "text" ? <TextBubble key={block.key} block={block} first={i === 0} onRetry={onRetry} highlight={highlight} c={c} /> : <AlbumBubble key={block.key} block={block} first={i === 0} onOpen={onOpen} onRetry={onRetry} highlight={highlight} c={c} />
       )}
     </Box>
   );
@@ -159,9 +166,14 @@ interface ThreadViewProps {
   onRetry?: (attachmentId: string) => void;
   /** The viewer covers this element; the whole screen without it */
   viewerContainer?: HTMLElement | null;
+ 
+  /** Chat search text, marked in the messages */
+  highlight?: string;
+  /** Messages sit flat inside a story card, without their own bubbles */
+  flat?: boolean;
 }
 
-export default function ThreadView({ item, onRetry, viewerContainer }: ThreadViewProps) {
+export default function ThreadView({ item, onRetry, viewerContainer, highlight = "", flat = false }: ThreadViewProps) {
   const c = useChatColors();
   // Rebuilt only when the item's messages, media or desk events change, not on every render of the pane
   const { id, source, subject, rawText, receivedAt, messages, attachments, deskEvents } = item;
@@ -191,19 +203,19 @@ export default function ThreadView({ item, onRetry, viewerContainer }: ThreadVie
   const onClose = useCallback(() => setOpen(null), []);
 
   return (
-    <>
+    <Flat.Provider value={flat}>
       {thread.rows.map((row) =>
-        row.type === "day" ? (
+        row.type === "day" ? (flat ? null : (
           <Typography key={`day-${row.key}`} component="p" sx={{ alignSelf: "center", m: 0, px: 1.25, py: 0.5, borderRadius: "7px", backgroundColor: c.dateTag, color: c.dateTagText, fontSize: "0.71875rem", fontWeight: 500, letterSpacing: "0.02em", textTransform: "uppercase", boxShadow: shadow }}>
             {row.label}
-          </Typography>
+          </Typography>)
         ) : row.type === "event" ? (
           <DeskEventLine key={row.event.id} event={row.event} c={c} />
         ) : (
-          <Group key={row.key} group={row} name={nameOf(row.senderContact)} onOpen={onOpen} onRetry={onRetry} c={c} />
+          <Group key={row.key} group={row} name={nameOf(row.senderContact)} hideName={flat && (!row.senderContact || row.senderContact === item.sender.contact)} onOpen={onOpen} onRetry={onRetry} highlight={highlight} c={c} />
         )
       )}
       <MediaViewer entries={entries} index={open} onIndex={setOpen} onClose={onClose} container={viewerContainer} />
-    </>
+    </Flat.Provider>
   );
 }

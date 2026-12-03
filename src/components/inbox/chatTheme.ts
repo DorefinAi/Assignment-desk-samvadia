@@ -44,7 +44,7 @@ export interface ChatColors {
 // each turned a little, all kept 20px or more inside the edges (measured: 21px at the closest) so none is cut
 // where the tiles meet.
 // Each icon is drawn in a 24-unit box; the stroke stays 1.2px whatever the scale.
-// StoryReview puts it on the message pane with background-attachment "scroll", so it stays still behind the messages.
+// SenderConversation puts it on the message pane with background-attachment "scroll", so it stays still behind the messages.
 const DOODLES: Record<string, string> = {
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/>',
   camera: '<path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.5"/>',

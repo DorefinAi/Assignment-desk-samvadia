@@ -4,10 +4,11 @@ import React, { useEffect, useRef, useState } from "react";
 import { Box, useMediaQuery, useTheme } from "@mui/material";
 import { useDesk } from "@/providers/DeskProvider";
 import { EmptyState } from "@/components/common/shared";
-import InboxList, { InboxTab, SourceFilter, visibleItems } from "@/components/inbox/InboxList";
-import StoryReview from "@/components/inbox/StoryReview";
+import InboxList, { InboxTab, SourceFilter } from "@/components/inbox/InboxList";
+import SenderConversation from "@/components/inbox/SenderConversation";
+import { groupBySender, senderKey } from "@/components/inbox/senderGroups";
 import PaneDivider from "@/components/inbox/PaneDivider";
-import { InboxStackedFilters, InboxTopBar } from "@/components/inbox/InboxToolbar";
+import { InboxStackedFilters, InboxTopBar, ListSearch } from "@/components/inbox/InboxToolbar";
 
 const param = (name: string) => (typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get(name));
 /** ?item=<id> deep link from the overview */
@@ -36,10 +37,20 @@ export default function InboxPage() {
   const [query, setQuery] = useState(linkedQuery);
   // Only a story the desk clicks (or a linked ?item=) is open. Nothing opens by itself: opening marks a story read,
   // so an auto-opened newest story would clear its unread badge before anyone saw it (owner, 30 Nov 2026).
-  const [selectedId, setSelectedId] = useState<string | null>(linkedItem);
+  // The open sender's chat; a linked ?item= opens its sender once the list has it
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [linked, setLinked] = useState<string | null>(linkedItem);
   const [showDetail, setShowDetail] = useState(() => !!linkedItem());
-  // "Edit story" swaps the message for the Story editor; it stays that way as the desk moves through messages
-  const [editing, setEditing] = useState(false);
+  // "Edit story" swaps the chat for that story's editor
+  const [editingId, setEditingId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!linked) return;
+    const item = items.find((i) => i.id === linked);
+    if (!item) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- open the linked story's sender once it has loaded
+    setSelectedKey(senderKey(item));
+    setLinked(null);
+  }, [linked, items]);
 
   // The chat list is as wide as the desk last dragged it
   const [listWidth, setListWidth] = useState(LIST_DEFAULT);
@@ -72,35 +83,28 @@ export default function InboxPage() {
     }
   };
 
-  const selected = items.find((i) => i.id === selectedId) ?? null;
+  // Every story from the open sender on that channel, whatever its review state, so a decided story stays in the chat
+  const selected = selectedKey ? (groupBySender(items.filter((i) => senderKey(i) === selectedKey))[0] ?? null) : null;
 
-  const select = (id: string) => {
-    setSelectedId(id);
+  const select = (key: string) => {
+    setSelectedKey(key);
+    setEditingId(null);
     setShowDetail(true);
-  };
-
-  // After a decision, open the story below it in the list (or above, if it was the last), as the message, not the editor
-  const openNext = (decidedId: string) => {
-    const rows = visibleItems(items, tab, source, query);
-    const at = rows.findIndex((i) => i.id === decidedId);
-    const next = rows[at + 1] ?? rows[at - 1];
-    setEditing(false);
-    if (next) setSelectedId(next.id);
   };
 
   // One row of filters above both panes on a computer; stacked on top of the list on a phone
   const filterProps = { items, tab, onTab: setTab, source, onSource: setSource, query, onQuery: setQuery };
-  const list = <InboxList items={items} tab={tab} source={source} query={query} selectedId={selectedId} onSelect={select} header={twoPane ? undefined : <InboxStackedFilters {...filterProps} />} />;
+  const list = <InboxList items={items} tab={tab} source={source} query={query} selectedKey={selectedKey} onSelect={select} header={twoPane ? <ListSearch query={query} onQuery={setQuery} /> : <InboxStackedFilters {...filterProps} />} />;
   const detail = selected ? (
-    <StoryReview key={selected.id} item={selected} onBack={twoPane ? undefined : () => setShowDetail(false)} editing={editing} onEditing={setEditing} onDecided={() => openNext(selected.id)} />
+    <SenderConversation key={selected.key} group={selected} onBack={twoPane ? undefined : () => setShowDetail(false)} editingId={editingId} onEditing={setEditingId} highlight={query} />
   ) : (
     <Box sx={{ height: "100%", display: "grid", placeItems: "center" }}>
-      <EmptyState title="Pick a message" hint="Choose a WhatsApp message or email on the left to review it." />
+      <EmptyState title="Pick a chat" hint="Choose a reporter's WhatsApp or email on the left to see all their stories." />
     </Box>
   );
 
   return (
-    <Box sx={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }}>
+    <Box sx={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", minHeight: 0 }}>
       {twoPane && <InboxTopBar {...filterProps} />}
       {twoPane ? (
         <Box ref={panes} sx={{ flex: 1, minHeight: 0, display: "grid", gridTemplateColumns: `${shownWidth}px 7px minmax(0, 1fr)` }}>

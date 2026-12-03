@@ -25,9 +25,13 @@ interface DayPickerProps {
   onChange: (day: string) => void;
   /** Days that had intake */
   marked?: Set<string>;
+  /** Button text in place of the full date (the filter row's "2nd Dec" / "All days") */
+  label?: string;
+  /** A green dot before the label: the day shown is today */
+  dot?: boolean;
 }
 
-export default function DayPicker({ value, max, onChange, marked }: DayPickerProps) {
+export default function DayPicker({ value, max, onChange, marked, label, dot }: DayPickerProps) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [view, setView] = useState(() => parse(value));
   const today = parse(max);
@@ -50,16 +54,29 @@ export default function DayPicker({ value, max, onChange, marked }: DayPickerPro
 
   return (
     <>
+      {label !== undefined ? (
+        <Button
+          onClick={open}
+          aria-haspopup="dialog"
+          aria-expanded={!!anchor}
+          aria-label={`Date: ${label}, change`}
+          startIcon={dot ? <Box component="span" aria-hidden sx={{ width: 8, height: 8, borderRadius: "50%", backgroundColor: "success.main", opacity: 0.6 }} /> : <CalendarDays size={15} />}
+          sx={{ height: 40, px: 1.75, border: "1px solid", borderColor: anchor ? "text.primary" : "divider", borderRadius: "12px", backgroundColor: "background.paper", color: "text.primary", fontWeight: 700, whiteSpace: "nowrap", flexShrink: 0, "&:hover": { backgroundColor: "action.hover" } }}
+        >
+          {label}
+        </Button>
+      ) : (
       <Button
-        onClick={open}
-        aria-haspopup="dialog"
-        aria-expanded={!!anchor}
-        startIcon={<CalendarDays size={15} />}
-        endIcon={<ChevronDown size={14} style={{ transform: anchor ? "rotate(180deg)" : undefined, transition: "transform 0.15s" }} />}
-        sx={{ height: 34, px: 1.5, border: "1px solid", borderColor: anchor ? "text.primary" : "divider", borderRadius: "10px", backgroundColor: "background.paper", color: "text.primary", fontWeight: 600, "&:hover": { backgroundColor: "action.hover" } }}
-      >
-        {buttonLabel(value)}
-      </Button>
+          onClick={open}
+          aria-haspopup="dialog"
+          aria-expanded={!!anchor}
+          startIcon={<CalendarDays size={15} />}
+          endIcon={<ChevronDown size={14} style={{ transform: anchor ? "rotate(180deg)" : undefined, transition: "transform 0.15s" }} />}
+          sx={{ height: 34, px: 1.5, border: "1px solid", borderColor: anchor ? "text.primary" : "divider", borderRadius: "10px", backgroundColor: "background.paper", color: "text.primary", fontWeight: 600, "&:hover": { backgroundColor: "action.hover" } }}
+        >
+          {buttonLabel(value)}
+        </Button>
+      )}
 
       <Popover
         open={!!anchor}

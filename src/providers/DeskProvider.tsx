@@ -41,7 +41,7 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
   const role = access.role;
   const [state, setState] = useState<DeskState>(buildInitialState);
   // Sample data has no kind, district or footage, so only the time filter does anything here
-  const [filters, setFilterState] = useState<InboxFilters>(DEFAULT_FILTERS);
+  const [filters, setFilterState] = useState<InboxFilters>(() => ({ ...DEFAULT_FILTERS, range: "today" }));
   const setFilters = useCallback((patch: Partial<InboxFilters>) => setFilterState((f) => ({ ...f, ...patch })), []);
   const shownItems = useMemo(() => state.items.filter((i) => matchesFilters(i, filters)), [state.items, filters]);
   // The signed-in user shows with the role they signed in as
