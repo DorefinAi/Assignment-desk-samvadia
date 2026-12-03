@@ -52,6 +52,9 @@ export default function StoryBlock({ item, onEdit, viewerContainer, highlight, s
   // Every story not yet decided can be approved or rejected; held and sent back are from before the desk had only
   // these two (owner, 2 Dec 2026), and the backend takes both from there
   const decidable = item.stage === "new";
+  // The story's footage sits beside its text on a wide screen, found or not, so the desk reads the script and sees what
+  // came with it (or Re-check / Pick folder when nothing did) at once; never under the text (owner, 3 Dec 2026)
+  const sideBySide = !!item.footage;
 
   // Showing the story marks it read for this user, and so does a new message arriving while it shows and the
   // tab is visible. "Mark as unread" only changes the count, never what arrived, so its badge stays.
@@ -105,7 +108,7 @@ export default function StoryBlock({ item, onEdit, viewerContainer, highlight, s
         {dayLabel}
       </Typography>
     )}
-    <Box sx={{ alignSelf: "flex-start", flexShrink: 0, display: "flex", alignItems: "flex-start", gap: 1, width: { xs: "100%", md: "88%", lg: "80%", xl: "72%" }, maxWidth: 960 }}>
+    <Box sx={{ alignSelf: "flex-start", flexShrink: 0, display: "flex", alignItems: "flex-start", gap: 1, width: sideBySide ? { xs: "100%", lg: "96%" } : { xs: "100%", md: "88%", lg: "80%", xl: "72%" }, maxWidth: sideBySide ? 1400 : 960 }}>
     <Box aria-hidden sx={{ width: 32, flexShrink: 0 }}>{showAvatar && <ChatAvatar item={item} size={32} />}</Box>
     <Box
       component="section"
@@ -127,30 +130,31 @@ export default function StoryBlock({ item, onEdit, viewerContainer, highlight, s
         {hint && <Typography sx={{ ...note, mt: 0.25, color: warn ? "#C2410C" : c.meta }}>{hint}</Typography>}
       </Box>
 
-      {/* The story's messages */}
-      <Box sx={{ py: 1, px: 0.5, display: "flex", flexDirection: "column", gap: 1, "& > article + article": { borderTop: "1px solid", borderColor: c.line, pt: 1 } }}>
-        <ThreadView item={item} onRetry={onRetry} viewerContainer={viewerContainer} highlight={highlight} flat />
+      {/* The story's messages, with the found footage beside them on a wide screen */}
+      <Box sx={sideBySide ? { display: "grid", gridTemplateColumns: { xs: "minmax(0, 1fr)", lg: "minmax(0, 1.15fr) minmax(0, 1fr)" }, alignItems: "start" } : undefined}>
+        <Box sx={{ py: 1, px: 0.5, display: "flex", flexDirection: "column", gap: 1, minWidth: 0, "& > article + article": { borderTop: "1px solid", borderColor: c.line, pt: 1 } }}>
+          <ThreadView item={item} onRetry={onRetry} viewerContainer={viewerContainer} highlight={highlight} flat />
+        </Box>
+        {sideBySide && item.footage && (
+          <Box sx={{ minWidth: 0, borderTop: { xs: "1px solid", lg: "none" }, borderLeft: { xs: "none", lg: "1px solid" }, borderColor: { xs: c.line, lg: c.line }, position: { lg: "sticky" }, top: 0 }}>
+            <FootagePanel
+              flat
+              item={item}
+              footage={item.footage}
+              meta={c.meta}
+              onRecheck={canReview ? () => desk.recheckFootage(item.id) : undefined}
+              onPick={canPickFootage ? () => setPicking(true) : undefined}
+              viewerContainer={viewerContainer}
+              sx={{ width: "100%" }}
+            />
+          </Box>
+        )}
       </Box>
 
       {item.stage === "rejected" && item.rejectReason && (
         <Typography sx={{ px: 1.75, py: 0.75, fontSize: "0.75rem", color: "error.main" }}>
           {item.reviewedBy ? `Rejected by ${item.reviewedBy}` : "Rejected"}: {item.rejectReason}
         </Typography>
-      )}
-
-      {item.footage && (
-        <Box>
-          <FootagePanel
-            flat
-            item={item}
-            footage={item.footage}
-            meta={c.meta}
-            onRecheck={canReview ? () => desk.recheckFootage(item.id) : undefined}
-            onPick={canPickFootage ? () => setPicking(true) : undefined}
-            viewerContainer={viewerContainer}
-            sx={{ width: "100%" }}
-          />
-        </Box>
       )}
 
       {/* The story's decision */}
