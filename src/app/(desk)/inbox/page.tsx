@@ -104,7 +104,9 @@ export default function InboxPage() {
   );
 
   return (
-    <Box sx={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", minHeight: 0 }}>
+    // overflow hidden: the list's and chat's own scrollers do the scrolling. Without it the hidden screen-reader labels
+    // (unread counts) stretched the desk area below the screen, and a scroll showed an empty grey page (3 Dec 2026)
+    <Box sx={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", minHeight: 0, overflow: "hidden" }}>
       {twoPane && <InboxTopBar {...filterProps} />}
       {twoPane ? (
         <Box ref={panes} sx={{ flex: 1, minHeight: 0, display: "grid", gridTemplateColumns: `${shownWidth}px 7px minmax(0, 1fr)` }}>

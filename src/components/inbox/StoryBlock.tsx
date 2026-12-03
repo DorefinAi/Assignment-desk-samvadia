@@ -131,12 +131,15 @@ export default function StoryBlock({ item, onEdit, viewerContainer, highlight, s
       </Box>
 
       {/* The story's messages, with the found footage beside them on a wide screen */}
-      <Box sx={sideBySide ? { display: "grid", gridTemplateColumns: { xs: "minmax(0, 1fr)", lg: "minmax(0, 1.15fr) minmax(0, 1fr)" }, alignItems: "start" } : undefined}>
+      <Box sx={sideBySide ? { display: "grid", gridTemplateColumns: { xs: "minmax(0, 1fr)", lg: "minmax(0, 1.15fr) minmax(0, 1fr)" }, alignItems: "stretch" } : undefined}>
         <Box sx={{ py: 1, px: 0.5, display: "flex", flexDirection: "column", gap: 1, minWidth: 0, "& > article + article": { borderTop: "1px solid", borderColor: c.line, pt: 1 } }}>
           <ThreadView item={item} onRetry={onRetry} viewerContainer={viewerContainer} highlight={highlight} flat />
         </Box>
         {sideBySide && item.footage && (
-          <Box sx={{ minWidth: 0, borderTop: { xs: "1px solid", lg: "none" }, borderLeft: { xs: "none", lg: "1px solid" }, borderColor: { xs: c.line, lg: c.line }, position: { lg: "sticky" }, top: 0 }}>
+          // The divider runs the card's full height between the text and the footage (owner, 3 Dec 2026); the footage
+          // itself stays in view while a long script scrolls
+          <Box sx={{ minWidth: 0, borderTop: { xs: "1px solid", lg: "none" }, borderLeft: { xs: "none", lg: "1px solid" }, borderColor: { xs: c.line, lg: "divider" } }}>
+            <Box sx={{ position: { lg: "sticky" }, top: 0 }}>
             <FootagePanel
               flat
               item={item}
@@ -147,6 +150,7 @@ export default function StoryBlock({ item, onEdit, viewerContainer, highlight, s
               viewerContainer={viewerContainer}
               sx={{ width: "100%" }}
             />
+            </Box>
           </Box>
         )}
       </Box>
