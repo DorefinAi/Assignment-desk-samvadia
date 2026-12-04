@@ -1,14 +1,16 @@
 "use client";
 
 import React, { useState } from "react";
-import { Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Radio, RadioGroup, TextField, Typography } from "@mui/material";
+import { Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Radio, RadioGroup, TextField, Typography } from "@mui/material";
 
 const REASONS = ["Duplicate of another story", "Not news / advertising", "Already covered", "Can't verify", "Visuals not usable", "Other"];
 
-/** Same shape as the digital desk's reject dialog: pick one reason, add an optional note ("Other" needs the note). */
-export default function RejectDialog({ headline, onReject, onClose }: { headline: string; onReject: (reason: string, note: string) => void; onClose: () => void }) {
+/** Same shape as the digital desk's reject dialog: pick one reason, add an optional note ("Other" needs the note).
+ *  withTags: the story has brain tags, so the desk can say they are right; a rejected story is a training label too. */
+export default function RejectDialog({ headline, onReject, onClose, withTags = false }: { headline: string; onReject: (reason: string, note: string, tagsConfirmed: boolean) => void; onClose: () => void; withTags?: boolean }) {
   const [reason, setReason] = useState("");
   const [note, setNote] = useState("");
+  const [tagsRight, setTagsRight] = useState(false);
   const ready = reason !== "" && (reason !== "Other" || note.trim() !== "");
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="xs" slotProps={{ paper: { sx: { borderRadius: "16px" } } }}>
@@ -30,12 +32,20 @@ export default function RejectDialog({ headline, onReject, onClose }: { headline
           fullWidth
           helperText="Kept with the story so the reporter can be told why."
         />
+        {withTags && (
+          <FormControlLabel
+            sx={{ mt: 1 }}
+            control={<Checkbox size="small" checked={tagsRight} onChange={(e) => setTagsRight(e.target.checked)} />}
+            label="Tags are right"
+            slotProps={{ typography: { sx: { fontSize: "0.875rem" } } }}
+          />
+        )}
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2.5 }}>
         <Button onClick={onClose} sx={{ color: "text.primary" }}>
           Cancel
         </Button>
-        <Button variant="contained" color="error" onClick={() => onReject(reason, note.trim())} disabled={!ready}>
+        <Button variant="contained" color="error" onClick={() => onReject(reason, note.trim(), withTags && tagsRight)} disabled={!ready}>
           Reject
         </Button>
       </DialogActions>

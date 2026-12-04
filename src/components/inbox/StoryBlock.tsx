@@ -16,6 +16,7 @@ import ThreadView from "./ThreadView";
 const cardShadow = "0 1px 0.5px rgba(11, 20, 26, 0.13)";
 import RejectDialog from "./RejectDialog";
 import FootagePanel from "./FootagePanel";
+import StoryTags from "./StoryTags";
 import FtpPickerDialog from "./FtpPickerDialog";
 import { useChatColors } from "./chatTheme";
 import ChatAvatar from "./ChatAvatar";
@@ -155,6 +156,9 @@ export default function StoryBlock({ item, onEdit, viewerContainer, highlight, s
         )}
       </Box>
 
+      {/* Brain phase 1: the story's tags, who set each, and the desk's confirm / edit */}
+      {item.brainTags && <StoryTags item={item} tags={item.brainTags} canEdit={canReview && decidable} />}
+
       {item.stage === "rejected" && item.rejectReason && (
         <Typography sx={{ px: 1.75, py: 0.75, fontSize: "0.75rem", color: "error.main" }}>
           {item.reviewedBy ? `Rejected by ${item.reviewedBy}` : "Rejected"}: {item.rejectReason}
@@ -192,8 +196,9 @@ export default function StoryBlock({ item, onEdit, viewerContainer, highlight, s
         <RejectDialog
           headline={item.draft.headline}
           onClose={() => setRejecting(false)}
-          onReject={(reason, n) => {
-            desk.reject(item.id, reason, n);
+          withTags={!!item.brainTags && !item.brainTags.complete}
+          onReject={(reason, n, tagsRight) => {
+            desk.reject(item.id, reason, n, tagsRight);
             setRejecting(false);
           }}
         />

@@ -3,7 +3,7 @@
 // What every desk screen reads and calls. Two providers fill it: the demo one (sample data, the default)
 // and the backend one (NEXT_PUBLIC_API_URL set). Screens never know which one they have.
 import { createContext, useContext } from "react";
-import { ActivityEntry, District, FeedEntry, FetchRun, FootageSearch, FootageSearchQuery, FtpFolder, FtpListing, InboxFilters, IntakeItem, KindCounts, StoryDraft } from "@/types/desk";
+import { ActivityEntry, District, FeedEntry, FetchRun, FootageSearch, FootageSearchQuery, FtpFolder, FtpListing, InboxFilters, IntakeItem, KindCounts, StoryDraft, TagChoices, TagEdit, TagName } from "@/types/desk";
 import { Access, Role } from "@/lib/rbac";
 import { DeskUser } from "@/data/users";
 
@@ -49,7 +49,12 @@ export interface DeskContextValue {
   applyAi: (id: string, part: "headline" | "body" | "all") => void;
   cycleAiHeadline: (id: string) => void;
   approve: (id: string) => void;
-  reject: (id: string, reason: string, note?: string) => void;
+  /** tagsConfirmed: the desk ticked "Tags are right", so the decision carries a complete training label */
+  reject: (id: string, reason: string, note?: string, tagsConfirmed?: boolean) => void;
+  /** Change story tags and/or mark them right unchanged (each becomes "human"). Resolves to an error, or null. */
+  setTags: (id: string, edit: TagEdit, confirm?: TagName[]) => Promise<string | null>;
+  /** The tag choices (beats, urgency, sensitivity); null without the backend */
+  tagChoices: () => Promise<TagChoices | null>;
   reopen: (id: string) => void;
   retryDownload: (itemId: string, attachmentId: string) => void;
   renameFolder: (folderId: string, slug: string, locationCode: string) => string | null;

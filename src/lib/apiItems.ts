@@ -1,6 +1,6 @@
 // The backend's item JSON (app/serialize.py item_out) and how it becomes the desk's IntakeItem.
 import { API_URL } from "./api";
-import { AiSuggestion, Attachment, AttachmentKind, DeskEvent, District, DownloadState, Footage, FOOTAGE_STATUSES, FootageFile, FootagePreviewState, FootageSearch, FootageStatus, FtpListing, IntakeItem, ITEM_KINDS, ItemKind, KindCounts, ParsedSlug, Priority, ReviewState, Source, Stage, ThreadMessage } from "@/types/desk";
+import { AiSuggestion, Attachment, AttachmentKind, DeskEvent, District, DownloadState, Footage, FOOTAGE_STATUSES, FootageFile, FootagePreviewState, FootageSearch, FootageStatus, FtpListing, IntakeItem, ITEM_KINDS, ItemKind, KindCounts, ParsedSlug, Priority, ReviewState, Source, Stage, ThreadMessage, BrainTags, TagSource } from "@/types/desk";
 
 export interface ApiReporter {
   id: string;
@@ -127,6 +127,36 @@ export interface ApiItem {
   footage?: ApiFootage | null;
   /** Unread messages for the signed-in user; missing on an older backend */
   unread_count?: number | null;
+  /** Brain phase 1 tags (desk answers only); missing on an older backend */
+  brain_tags?: ApiBrainTags | null;
+}
+
+type ApiTagSource = TagSource | string | null;
+export interface ApiBrainTags {
+  reporter: { id: string | null; source: ApiTagSource };
+  district: { code: string | null; confidence: string | null; sub_location: string | null; source: ApiTagSource };
+  beat: { value: string | null; source: ApiTagSource };
+  event: { id: string | null; name: string | null; source: ApiTagSource };
+  entities: { value: string[] | null; source: ApiTagSource };
+  urgency: { value: string | null; source: ApiTagSource };
+  sensitivity: { value: string | null; source: ApiTagSource };
+  complete: boolean;
+}
+
+const src = (s: ApiTagSource): TagSource => (s === "rule" || s === "ai" || s === "human" ? s : null);
+
+export function toBrainTags(t: ApiBrainTags | null | undefined): BrainTags | undefined {
+  if (!t) return undefined;
+  return {
+    reporter: { id: t.reporter?.id ?? null, source: src(t.reporter?.source) },
+    district: { code: t.district?.code ?? null, confidence: t.district?.confidence ?? null, subLocation: t.district?.sub_location ?? null, source: src(t.district?.source) },
+    beat: { value: t.beat?.value ?? null, source: src(t.beat?.source) },
+    event: { id: t.event?.id ?? null, name: t.event?.name ?? null, source: src(t.event?.source) },
+    entities: { value: t.entities?.value ?? [], source: src(t.entities?.source) },
+    urgency: { value: t.urgency?.value ?? null, source: src(t.urgency?.source) },
+    sensitivity: { value: t.sensitivity?.value ?? null, source: src(t.sensitivity?.source) },
+    complete: !!t.complete,
+  };
 }
 
 /** GET /desk/items. kind_counts only comes from a build 1 backend. */
@@ -360,6 +390,7 @@ export function toIntakeItem(item: ApiItem): IntakeItem {
     // Only a number from the API changes the badge; an action reply without the field leaves it as it is
     unreadCount: typeof item.unread_count === "number" ? Math.max(0, item.unread_count) : undefined,
     partial: item.body === undefined || item.media === undefined,
+    brainTags: toBrainTags(item.brain_tags),
   };
 }
 

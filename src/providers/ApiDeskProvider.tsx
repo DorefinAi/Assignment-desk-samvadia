@@ -7,7 +7,7 @@
 //   access:    each read is asked for only when this person's pages and permissions allow it, so a /reporters- or
 //              /access-only login never gets refusals for the story list
 import React, { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { DEFAULT_FILTERS, District, FeedEntry, FetchRun, FootageSearch, FootageSearchQuery, FtpFolder, FtpListing, InboxFilters, IntakeItem, KindCounts, StoryDraft } from "@/types/desk";
+import { DEFAULT_FILTERS, District, FeedEntry, FetchRun, FootageSearch, FootageSearchQuery, FtpFolder, FtpListing, InboxFilters, IntakeItem, KindCounts, StoryDraft, TagChoices, TagEdit, TagName } from "@/types/desk";
 import { ACCESS_CHANGED, api, API_URL, ApiError, isForbidden } from "@/lib/api";
 import { ApiDistrict, ApiItem, ApiItemList, ApiReporter, itemOf, keepDetail, rejectBody, toDistrict, toFootageSearch, toFtpListing, toIntakeItem, toKindCounts } from "@/lib/apiItems";
 import { matchesFilters, rangeWindow, toIstIso } from "@/lib/ist";
@@ -332,7 +332,41 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
   }, []);
   const markRead = useCallback((id: string) => setUnread(id, true), [setUnread]);
   const markUnread = useCallback((id: string) => setUnread(id, false), [setUnread]);
-  const reject = useCallback((id: string, reason: string, note?: string) => void act(id, `/desk/items/${id}/reject`, rejectBody(reason, note)), [act]);
+  const reject = useCallback(
+    (id: string, reason: string, note?: string, tagsConfirmed?: boolean) =>
+      void act(id, `/desk/items/${id}/reject`, { ...rejectBody(reason, note), ...(tagsConfirmed ? { tags_confirmed: true } : {}) }),
+    [act]
+  );
+
+  /** Story tags (brain phase 1): the same PATCH as the draft, so a stale version is refused (409) and reloaded. */
+  const setTags = useCallback(
+    async (id: string, edit: TagEdit, confirm?: TagName[]): Promise<string | null> => {
+      try {
+        await flush(id);
+        const body = { version: versions.current.get(id), ...edit, ...(confirm?.length ? { confirm_tags: confirm } : {}) };
+        merge((await api<{ item: ApiItem }>(`/desk/items/${id}`, { method: "PATCH", body })).item);
+        return null;
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 409) {
+          setNotice(`${err.message} The story has been reloaded.`);
+          void reloadOne(id);
+        }
+        return err instanceof Error ? err.message : "The tags were not saved.";
+      }
+    },
+    [flush, merge, reloadOne]
+  );
+
+  const choices = useRef<Promise<TagChoices | null> | null>(null);
+  const tagChoices = useCallback(() => {
+    choices.current ??= api<{ brain?: { beats: string[]; urgency: string[]; sensitivity: string[]; max_entities: number } }>("/desk/meta")
+      .then((m) => (m.brain ? { beats: m.brain.beats, urgency: m.brain.urgency, sensitivity: m.brain.sensitivity, maxEntities: m.brain.max_entities } : null))
+      .catch(() => {
+        choices.current = null; // try again next time
+        return null;
+      });
+    return choices.current;
+  }, []);
   const reopen = useCallback((id: string) => void act(id, `/desk/items/${id}/reopen`), [act]);
   const retryDownload = useCallback((itemId: string, mediaId: string) => void act(itemId, `/desk/media/${mediaId}/retry`), [act]);
   const pushFeedUpdate = useCallback((itemId: string) => void act(itemId, `/desk/items/${itemId}/publish-update`), [act]);
@@ -477,6 +511,8 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       updateDraft,
       resetSlug,
       setReporter: (id, reporterId) => void setReporter(id, reporterId),
+      setTags,
+      tagChoices,
       // No AI model behind the backend yet; the sparkles stay hidden
       applyAi: () => {},
       cycleAiHeadline: () => {},
@@ -498,7 +534,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       browseFtp,
       searchFootage,
     }),
-    [shownItems, folders, feed, runs, reviewer, role, access, users, reporters, notice, setUserRole, refresh, updateDraft, resetSlug, setReporter, approve, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, filters, setFilters, kindCounts, storiesAllowed, districts, recheckFootage, setFootage, browseFtp, searchFootage, markRead, markUnread]
+    [shownItems, folders, feed, runs, reviewer, role, access, users, reporters, notice, setUserRole, refresh, updateDraft, resetSlug, setReporter, setTags, tagChoices, approve, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, filters, setFilters, kindCounts, storiesAllowed, districts, recheckFootage, setFootage, browseFtp, searchFootage, markRead, markUnread]
   );
 
   return <DeskContext.Provider value={value}>{children}</DeskContext.Provider>;

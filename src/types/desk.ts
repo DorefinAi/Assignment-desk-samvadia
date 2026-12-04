@@ -146,6 +146,44 @@ export interface IntakeItem {
   /** Messages in the story the signed-in user hasn't read; 0 once read. Missing when the reply said nothing
    *  about it (action replies), which keeps whatever count the desk already has. */
   unreadCount?: number;
+  /** Brain phase 1: the 7 story tags and who set each; missing on an older backend (the tag row stays hidden) */
+  brainTags?: BrainTags;
+}
+
+/** Who set a tag: code (rule), the model (ai), or the desk, which changed or confirmed it (human) */
+export type TagSource = "rule" | "ai" | "human" | null;
+export const TAG_NAMES = ["reporter", "district", "beat", "event", "entities", "urgency", "sensitivity"] as const;
+export type TagName = (typeof TAG_NAMES)[number];
+
+export interface BrainTags {
+  reporter: { id: string | null; source: TagSource };
+  district: { code: string | null; confidence: string | null; subLocation: string | null; source: TagSource };
+  beat: { value: string | null; source: TagSource };
+  event: { id: string | null; name: string | null; source: TagSource };
+  entities: { value: string[]; source: TagSource };
+  urgency: { value: string | null; source: TagSource };
+  sensitivity: { value: string | null; source: TagSource };
+  /** Every tag confirmed or edited by the desk */
+  complete: boolean;
+}
+
+/** What the desk may change (PATCH /desk/items/{id}); event_name starts a new event in the story's district */
+export interface TagEdit {
+  beat?: string | null;
+  event_id?: string | null;
+  event_name?: string;
+  entities?: string[];
+  urgency?: string | null;
+  sensitivity?: string | null;
+  district_code?: string | null;
+}
+
+/** The tag choices from GET /desk/meta */
+export interface TagChoices {
+  beats: string[];
+  urgency: string[];
+  sensitivity: string[];
+  maxEntities: number;
 }
 
 // --- Build 1: reporter slug, district, kind and FTP footage --------------------------------------

@@ -294,6 +294,8 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
       notice: null,
       dismissNotice: () => {},
       setReporter: () => {},
+      setTags: () => Promise.resolve("Story tags need the backend."),
+      tagChoices: () => Promise.resolve(null),
       setUserRole,
       refresh,
       updateDraft,
