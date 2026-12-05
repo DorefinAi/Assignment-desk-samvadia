@@ -3,7 +3,7 @@
 // What every desk screen reads and calls. Two providers fill it: the demo one (sample data, the default)
 // and the backend one (NEXT_PUBLIC_API_URL set). Screens never know which one they have.
 import { createContext, useContext } from "react";
-import { ActivityEntry, District, FeedEntry, FetchRun, FootageSearch, FootageSearchQuery, FtpFolder, FtpListing, InboxFilters, IntakeItem, KindCounts, StoryDraft, TagChoices, TagEdit, TagName, TagSaveResult } from "@/types/desk";
+import { ActivityEntry, District, EventChoice, FeedEntry, FetchRun, FootageSearch, FootageSearchQuery, FtpFolder, FtpListing, InboxFilters, IntakeItem, KindCounts, StoryDraft, TagChoices, TagEdit, TagName, TagSaveResult } from "@/types/desk";
 import { Access, Role } from "@/lib/rbac";
 import { DeskUser } from "@/data/users";
 
@@ -57,6 +57,8 @@ export interface DeskContextValue {
   tagsUi: boolean;
   /** The tag choices (beats, urgency, sensitivity); null without the backend */
   tagChoices: () => Promise<TagChoices | null>;
+  /** Existing events for the story's Event tag (its district's recent ones, or by name); null when they did not load */
+  eventChoices: (id: string, q?: string) => Promise<EventChoice[] | null>;
   reopen: (id: string) => void;
   retryDownload: (itemId: string, attachmentId: string) => void;
   renameFolder: (folderId: string, slug: string, locationCode: string) => string | null;

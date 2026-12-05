@@ -184,6 +184,14 @@ export interface TagSaveResult {
   stale: boolean;
 }
 
+/** An event the desk can put a story under (GET /desk/items/{id}/events): the district's recent ones */
+export interface EventChoice {
+  id: string;
+  name: string;
+  districtCode: string | null;
+  lastSeen: string | null;
+}
+
 /** The tag choices from GET /desk/meta */
 export interface TagChoices {
   /** BRAIN_TAGS_UI_ENABLED: off, the desk shows no tag row and no "Tags are right" tick */

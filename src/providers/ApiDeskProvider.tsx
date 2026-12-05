@@ -7,7 +7,7 @@
 //   access:    each read is asked for only when this person's pages and permissions allow it, so a /reporters- or
 //              /access-only login never gets refusals for the story list
 import React, { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { DEFAULT_FILTERS, District, FeedEntry, FetchRun, FootageSearch, FootageSearchQuery, FtpFolder, FtpListing, InboxFilters, IntakeItem, KindCounts, StoryDraft, TagChoices, TagEdit, TagName, TagSaveResult } from "@/types/desk";
+import { DEFAULT_FILTERS, District, FeedEntry, FetchRun, FootageSearch, FootageSearchQuery, FtpFolder, FtpListing, InboxFilters, IntakeItem, KindCounts, StoryDraft, TagChoices, TagEdit, TagName, TagSaveResult, EventChoice } from "@/types/desk";
 import { ACCESS_CHANGED, api, API_URL, ApiError, isForbidden } from "@/lib/api";
 import { ApiDistrict, ApiItem, ApiItemList, ApiReporter, itemOf, keepDetail, rejectBody, toDistrict, toFootageSearch, toFtpListing, toIntakeItem, toKindCounts } from "@/lib/apiItems";
 import { matchesFilters, rangeWindow, toIstIso } from "@/lib/ist";
@@ -17,6 +17,9 @@ import { DeskUser } from "@/data/users";
 import { DeskContext, DeskContextValue, ReporterOption } from "./deskContext";
 
 const SAVE_AFTER_MS = 700;
+const META_RETRIES = 4; // /desk/meta asked again after 5, 10, 20 and 40 s when it failed
+const META_RETRY_MS = 5000;
+type SaveResult = "ok" | "stale" | "error";
 const NO_ITEMS: IntakeItem[] = [];
 const RELOAD_DEBOUNCE_MS = 400;
 const RELOAD_MAX_WAIT_MS = 2000;
@@ -234,11 +237,12 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
   );
 
   // ─── Editing ───────────────────────────────────────────────────────────────
-  /** Resolves to false when the backend refused the save (the story is then reloaded), true otherwise. */
+  /** "ok" (saved, or nothing to save), "stale" when the backend refused it (409: the story is then reloaded), or
+   *  "error" when it did not get through (network, 5xx; the notice says so). */
   const save = useCallback(
-    async (id: string): Promise<boolean> => {
+    async (id: string): Promise<SaveResult> => {
       const entry = pending.current.get(id);
-      if (!entry) return true;
+      if (!entry) return "ok";
       if (entry.timer) clearTimeout(entry.timer);
       pending.current.delete(id);
       const body: Record<string, unknown> = { version: versions.current.get(id) };
@@ -249,15 +253,17 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       try {
         const res = await api<{ item: ApiItem }>(`/desk/items/${id}`, { method: "PATCH", body });
         merge(res.item);
-        return true;
+        return "ok";
       } catch (err) {
         if (err instanceof ApiError && err.status === 409) {
           // The backend says which refusal it is: someone else saved first, the slug is taken, or the story is
           // already in the Octopus feed so its slug is frozen. Show its reason, with the story as it is now.
           setNotice(`${err.message} The story has been reloaded.`);
           void reloadOne(id);
-        } else fail(err);
-        return false;
+          return "stale";
+        }
+        fail(err);
+        return "error";
       }
     },
     [merge, fail, reloadOne]
@@ -344,8 +350,11 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
   /** Story tags (brain phase 1): the same PATCH as the draft, so a stale version is refused (409) and reloaded. */
   const setTags = useCallback(
     async (id: string, edit: TagEdit, confirm?: TagName[]): Promise<TagSaveResult> => {
-      // An unsaved draft edit goes first; if the backend refused it, the story is reloading and the tags wait
-      if (!(await flush(id))) return { error: "The story changed meanwhile and has been reloaded. Check the tags and save again.", stale: true };
+      // An unsaved draft edit goes first. Refused: the story is reloading and the tags wait. Not sent (network): the
+      // tags wait too, but the dialog stays open to try again (review R5)
+      const draft = await flush(id);
+      if (draft === "stale") return { error: "The story changed meanwhile and has been reloaded. Check the tags and save again.", stale: true };
+      if (draft === "error") return { error: "The story's text could not be saved, so the tags were not saved either. Try again.", stale: false };
       try {
         const body = { version: versions.current.get(id), ...edit, ...(confirm?.length ? { confirm_tags: confirm } : {}) };
         merge((await api<{ item: ApiItem }>(`/desk/items/${id}`, { method: "PATCH", body })).item);
@@ -373,14 +382,36 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     return choices.current;
   }, []);
 
-  // The tag row shows only when the backend switches it on (BRAIN_TAGS_UI_ENABLED)
+  const eventChoices = useCallback(async (id: string, q = ""): Promise<EventChoice[] | null> => {
+    try {
+      const res = await api<{ events: { id: string; name: string; district_code: string | null; last_seen: string | null }[] }>(
+        `/desk/items/${id}/events${q ? `?q=${encodeURIComponent(q)}` : ""}`
+      );
+      return res.events.map((e) => ({ id: e.id, name: e.name, districtCode: e.district_code, lastSeen: e.last_seen }));
+    } catch {
+      return null;
+    }
+  }, []);
+
+  // The tag row shows only when the backend switches it on (BRAIN_TAGS_UI_ENABLED). A failed /desk/meta is asked
+  // again a few times, so one network blip at load does not hide the row for the whole session (review R6).
   const [tagsUi, setTagsUi] = useState(false);
   useEffect(() => {
     if (!detailAllowed) return;
     let live = true;
-    void tagChoices().then((c) => live && setTagsUi(!!c?.tagsUi));
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const ask = (attempt: number) => {
+      void tagChoices().then((c) => {
+        if (!live) return;
+        if (c) setTagsUi(c.tagsUi);
+        // retry only a failed request (it clears the cache); an answer without brain settings is final
+        else if (choices.current === null && attempt < META_RETRIES) timer = setTimeout(() => ask(attempt + 1), META_RETRY_MS * 2 ** attempt);
+      });
+    };
+    ask(0);
     return () => {
       live = false;
+      if (timer) clearTimeout(timer);
     };
   }, [detailAllowed, tagChoices]);
   const reopen = useCallback((id: string) => void act(id, `/desk/items/${id}/reopen`), [act]);
@@ -529,6 +560,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       setReporter: (id, reporterId) => void setReporter(id, reporterId),
       setTags,
       tagChoices,
+      eventChoices,
       tagsUi,
       // No AI model behind the backend yet; the sparkles stay hidden
       applyAi: () => {},
@@ -551,7 +583,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       browseFtp,
       searchFootage,
     }),
-    [shownItems, folders, feed, runs, reviewer, role, access, users, reporters, notice, setUserRole, refresh, updateDraft, resetSlug, setReporter, setTags, tagChoices, tagsUi, approve, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, filters, setFilters, kindCounts, storiesAllowed, districts, recheckFootage, setFootage, browseFtp, searchFootage, markRead, markUnread]
+    [shownItems, folders, feed, runs, reviewer, role, access, users, reporters, notice, setUserRole, refresh, updateDraft, resetSlug, setReporter, setTags, tagChoices, eventChoices, tagsUi, approve, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, filters, setFilters, kindCounts, storiesAllowed, districts, recheckFootage, setFootage, browseFtp, searchFootage, markRead, markUnread]
   );
 
   return <DeskContext.Provider value={value}>{children}</DeskContext.Provider>;

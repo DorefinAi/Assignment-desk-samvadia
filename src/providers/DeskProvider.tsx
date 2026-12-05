@@ -297,6 +297,7 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
       setTags: () => Promise.resolve({ error: "Story tags need the backend.", stale: false }),
       tagsUi: false,
       tagChoices: () => Promise.resolve(null),
+      eventChoices: () => Promise.resolve(null),
       setUserRole,
       refresh,
       updateDraft,
