@@ -178,8 +178,16 @@ export interface TagEdit {
   district_code?: string | null;
 }
 
+/** What a tag save did: the error to show, and stale when someone else saved first (the story is being reloaded) */
+export interface TagSaveResult {
+  error: string | null;
+  stale: boolean;
+}
+
 /** The tag choices from GET /desk/meta */
 export interface TagChoices {
+  /** BRAIN_TAGS_UI_ENABLED: off, the desk shows no tag row and no "Tags are right" tick */
+  tagsUi: boolean;
   beats: string[];
   urgency: string[];
   sensitivity: string[];

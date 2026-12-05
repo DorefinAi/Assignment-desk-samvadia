@@ -398,5 +398,5 @@ export function toIntakeItem(item: ApiItem): IntakeItem {
  *  what is already known about the story: keep the earlier copy's values for whatever was left out. */
 export function keepDetail(next: ApiItem, prev: ApiItem | undefined): ApiItem {
   if (!prev) return next;
-  return { ...next, body: next.body ?? prev.body, media: next.media ?? prev.media, messages: next.messages ?? prev.messages, desk_events: next.desk_events ?? prev.desk_events };
+  return { ...next, body: next.body ?? prev.body, media: next.media ?? prev.media, messages: next.messages ?? prev.messages, desk_events: next.desk_events ?? prev.desk_events, brain_tags: next.brain_tags ?? prev.brain_tags };
 }

@@ -36,7 +36,7 @@ export default function StoryTags({ item, tags, canEdit }: { item: IntakeItem; t
 
   const confirmAll = async () => {
     setBusy(true);
-    setError(await desk.setTags(item.id, {}, [...TAG_NAMES]));
+    setError((await desk.setTags(item.id, {}, [...TAG_NAMES])).error);
     setBusy(false);
   };
 
@@ -62,16 +62,29 @@ export default function StoryTags({ item, tags, canEdit }: { item: IntakeItem; t
         </Box>
       )}
       {error && <Typography role="alert" sx={{ width: "100%", fontSize: "0.6875rem", color: "error.main" }}>{error}</Typography>}
-      {editing && <TagsDialog item={item} tags={tags} onClose={() => setEditing(false)} />}
+      {/* A save refused because someone else saved first closes the dialog; the next edit starts from their values */}
+      {editing && (
+        <TagsDialog
+          item={item}
+          tags={tags}
+          onClose={(msg) => {
+            setEditing(false);
+            if (msg) setError(msg);
+          }}
+        />
+      )}
     </Box>
   );
 }
 
 const NONE = "";
 
-function TagsDialog({ item, tags, onClose }: { item: IntakeItem; tags: BrainTags; onClose: () => void }) {
-  const desk = useDesk();
-  const [choices, setChoices] = useState<TagChoices | null>(null);
+function TagsDialog({ item, tags, onClose }: { item: IntakeItem; tags: BrainTags; onClose: (message?: string) => void }) {
+  const { tagChoices, setTags, districts } = useDesk();
+  // "loading" until /desk/meta answers; "failed" offers a retry. Save waits for the choices, so it never marks tags
+  // checked that the desk could not change.
+  const [choices, setChoices] = useState<TagChoices | "loading" | "failed">("loading");
+  const [attempt, setAttempt] = useState(0);
   const [beat, setBeat] = useState(tags.beat.value ?? NONE);
   const [urgency, setUrgency] = useState(tags.urgency.value ?? NONE);
   const [sensitivity, setSensitivity] = useState(tags.sensitivity.value ?? NONE);
@@ -83,13 +96,14 @@ function TagsDialog({ item, tags, onClose }: { item: IntakeItem; tags: BrainTags
 
   useEffect(() => {
     let live = true;
-    void desk.tagChoices().then((c) => live && setChoices(c));
+    void tagChoices().then((c) => live && setChoices(c ?? "failed"));
     return () => {
       live = false;
     };
-  }, [desk]);
+  }, [tagChoices, attempt]);
 
-  const max = choices?.maxEntities ?? 3;
+  const ready = typeof choices === "object";
+  const max = ready ? choices.maxEntities : 3;
   const entityList = entities.split(",").map((e) => e.trim()).filter(Boolean);
   const tooMany = entityList.length > max;
 
@@ -108,14 +122,16 @@ function TagsDialog({ item, tags, onClose }: { item: IntakeItem; tags: BrainTags
     }
     // Saving also confirms the tags left as they were: the desk has looked at all of them
     setSaving(true);
-    const err = await desk.setTags(item.id, edit, [...TAG_NAMES]);
+    const res = await setTags(item.id, edit, [...TAG_NAMES]);
     setSaving(false);
-    if (err) setError(err);
+    // Someone else saved first: the story is reloaded; close so the next edit starts from their values
+    if (res.stale) onClose(res.error ?? undefined);
+    else if (res.error) setError(res.error);
     else onClose();
   };
 
   const select = (label: string, value: string, set: (v: string) => void, options: string[]) => (
-    <TextField select size="small" label={label} value={value} onChange={(e) => set(e.target.value)} fullWidth>
+    <TextField select size="small" label={label} value={value} onChange={(e) => set(e.target.value)} fullWidth disabled={!ready}>
       <MenuItem value={NONE}>
         <em>none</em>
       </MenuItem>
@@ -128,22 +144,31 @@ function TagsDialog({ item, tags, onClose }: { item: IntakeItem; tags: BrainTags
   );
 
   return (
-    <Dialog open onClose={onClose} fullWidth maxWidth="xs" slotProps={{ paper: { sx: { borderRadius: "16px" } } }}>
+    <Dialog open onClose={() => onClose()} fullWidth maxWidth="xs" slotProps={{ paper: { sx: { borderRadius: "16px" } } }}>
       <DialogTitle sx={{ fontSize: "1rem", fontWeight: 700, pb: 0.5 }}>Story tags</DialogTitle>
       <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 1.5, pt: "8px !important" }}>
-        {select("District", district, setDistrict, Array.from(new Set([...desk.districts.map((d) => d.code), ...(tags.district.code ? [tags.district.code] : [])])).sort())}
-        {select("Beat", beat, setBeat, choices?.beats ?? (tags.beat.value ? [tags.beat.value] : []))}
+        {select("District", district, setDistrict, Array.from(new Set([...districts.map((d) => d.code), ...(tags.district.code ? [tags.district.code] : [])])).sort())}
+        {select("Beat", beat, setBeat, ready ? choices.beats : tags.beat.value ? [tags.beat.value] : [])}
         <TextField size="small" label="Event" value={eventName} onChange={(e) => setEventName(e.target.value)} helperText="A new name starts a new event in this district; empty clears it." fullWidth slotProps={{ htmlInput: { maxLength: 160 } }} />
         <TextField size="small" label="Entities" value={entities} onChange={(e) => setEntities(e.target.value)} error={tooMany} helperText={tooMany ? `At most ${max}.` : `Up to ${max}, separated by commas.`} fullWidth />
-        {select("Urgency", urgency, setUrgency, choices?.urgency ?? (tags.urgency.value ? [tags.urgency.value] : []))}
-        {select("Sensitivity", sensitivity, setSensitivity, choices?.sensitivity ?? (tags.sensitivity.value ? [tags.sensitivity.value] : []))}
+        {select("Urgency", urgency, setUrgency, ready ? choices.urgency : tags.urgency.value ? [tags.urgency.value] : [])}
+        {select("Sensitivity", sensitivity, setSensitivity, ready ? choices.sensitivity : tags.sensitivity.value ? [tags.sensitivity.value] : [])}
+        {choices === "loading" && <Typography sx={{ fontSize: "0.75rem", color: "text.secondary" }}>Loading the tag choices…</Typography>}
+        {choices === "failed" && (
+          <Typography role="alert" sx={{ fontSize: "0.75rem", color: "error.main" }}>
+            The tag choices did not load.{" "}
+            <Button size="small" onClick={() => { setChoices("loading"); setAttempt((n) => n + 1); }} sx={{ minWidth: 0, p: 0, verticalAlign: "baseline" }}>
+              Try again
+            </Button>
+          </Typography>
+        )}
         {error && <Typography role="alert" sx={{ fontSize: "0.75rem", color: "error.main" }}>{error}</Typography>}
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2.5 }}>
-        <Button onClick={onClose} sx={{ color: "text.primary" }}>
+        <Button onClick={() => onClose()} sx={{ color: "text.primary" }}>
           Cancel
         </Button>
-        <Button variant="contained" onClick={save} disabled={saving || tooMany}>
+        <Button variant="contained" onClick={save} disabled={!ready || saving || tooMany}>
           Save tags
         </Button>
       </DialogActions>

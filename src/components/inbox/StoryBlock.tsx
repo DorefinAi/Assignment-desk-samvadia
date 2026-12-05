@@ -157,7 +157,7 @@ export default function StoryBlock({ item, onEdit, viewerContainer, highlight, s
       </Box>
 
       {/* Brain phase 1: the story's tags, who set each, and the desk's confirm / edit */}
-      {item.brainTags && <StoryTags item={item} tags={item.brainTags} canEdit={canReview && decidable} />}
+      {desk.tagsUi && item.brainTags && <StoryTags item={item} tags={item.brainTags} canEdit={canReview && decidable} />}
 
       {item.stage === "rejected" && item.rejectReason && (
         <Typography sx={{ px: 1.75, py: 0.75, fontSize: "0.75rem", color: "error.main" }}>
@@ -196,7 +196,7 @@ export default function StoryBlock({ item, onEdit, viewerContainer, highlight, s
         <RejectDialog
           headline={item.draft.headline}
           onClose={() => setRejecting(false)}
-          withTags={!!item.brainTags && !item.brainTags.complete}
+          withTags={desk.tagsUi && !!item.brainTags && !item.brainTags.complete}
           onReject={(reason, n, tagsRight) => {
             desk.reject(item.id, reason, n, tagsRight);
             setRejecting(false);
