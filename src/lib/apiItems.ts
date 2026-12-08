@@ -13,6 +13,8 @@ export interface ApiReporter {
   emails?: string[] | null;
   email?: string | null;
   phone?: string | null;
+  /** Every number, the first one first (8 Dec 2026); an older backend has only phone */
+  phones?: string[] | null;
   active?: boolean;
 }
 

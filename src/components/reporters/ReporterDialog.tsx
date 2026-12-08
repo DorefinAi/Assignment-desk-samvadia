@@ -8,7 +8,8 @@ import { Reporter, ReporterInput } from "@/lib/apiReporters";
 import { MONO } from "@/components/common/shared";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const EMPTY: ReporterInput = { name: "", slugCode: "", districtCode: "", emails: [], phone: "", active: true };
+const PHONE = /^\+?\d{10,15}$/;
+const EMPTY: ReporterInput = { name: "", slugCode: "", districtCode: "", emails: [], phones: [], active: true };
 
 interface ReporterDialogProps {
   /** null adds a new reporter */
@@ -29,7 +30,10 @@ export default function ReporterDialog({ reporter, districts, onSave, onClose }:
 
   const slugError = form.slugCode && !/^[A-Za-z0-9]{2,16}$/.test(form.slugCode) ? "2 to 16 letters or digits." : null;
   const badEmail = form.emails.find((e) => !EMAIL.test(e));
-  const ready = form.name.trim() && form.slugCode.trim() && !slugError && !badEmail;
+  // a number already saved is never blocked here (the server saved it before); only what is typed is checked
+  const saved = reporter?.phones ?? [];
+  const badPhone = form.phones.find((p) => !PHONE.test(p) && !saved.includes(p));
+  const ready = form.name.trim() && form.slugCode.trim() && !slugError && !badEmail && !badPhone;
   // Keep a district code that isn't in the list (an old city code) selectable
   const options = districts.length && form.districtCode && !districts.some((d) => d.code === form.districtCode) ? [...districts, { code: form.districtCode, name: form.districtCode }] : districts;
 
@@ -46,7 +50,7 @@ export default function ReporterDialog({ reporter, districts, onSave, onClose }:
       <DialogTitle sx={{ fontSize: "1rem", fontWeight: 700, pb: 0.5 }}>{reporter ? `Edit ${reporter.name}` : "Add a reporter"}</DialogTitle>
       <DialogContent>
         <Typography sx={{ fontSize: "0.8125rem", color: "text.secondary", mb: 2 }}>
-          Messages from these emails and this phone are matched to the reporter, and the slug code goes into the story slug.
+          Messages from these emails and WhatsApp numbers are matched to the reporter, and the slug code goes into the story slug.
         </Typography>
         <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" }, gap: 1.5, pt: 0.5 }}>
           <TextField size="small" label="Name" value={form.name} onChange={(e) => set({ name: e.target.value })} required autoFocus sx={{ gridColumn: { sm: "1 / -1" } }} />
@@ -99,7 +103,24 @@ export default function ReporterDialog({ reporter, districts, onSave, onClose }:
             )}
             sx={{ gridColumn: { sm: "1 / -1" } }}
           />
-          <TextField size="small" label="Phone" value={form.phone} onChange={(e) => set({ phone: e.target.value })} slotProps={{ htmlInput: { inputMode: "tel" } }} />
+          <Autocomplete
+            multiple
+            freeSolo
+            autoSelect
+            options={[] as string[]}
+            value={form.phones}
+            onChange={(_, value) => set({ phones: [...new Set(value.map((v) => v.replace(/[\s\-().]/g, "")).filter(Boolean))] })}
+            renderValue={(value, getItemProps) =>
+              value.map((phone, index) => {
+                const { key, ...rest } = getItemProps({ index });
+                return <Chip key={key} {...rest} size="small" label={phone} color={PHONE.test(phone) || saved.includes(phone) ? "default" : "error"} variant="outlined" />;
+              })
+            }
+            renderInput={(params) => (
+              <TextField {...params} size="small" label="WhatsApp numbers" error={!!badPhone} helperText={badPhone ? `${badPhone} is not a phone number.` : "Press Enter after each number."} />
+            )}
+            sx={{ gridColumn: { sm: "1 / -1" } }}
+          />
           <FormControlLabel
             control={<Switch checked={form.active} onChange={(e) => set({ active: e.target.checked })} />}
             label={form.active ? "Active" : "Inactive"}

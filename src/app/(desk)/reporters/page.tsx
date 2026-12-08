@@ -49,7 +49,7 @@ export default function ReportersPage() {
   const rows =
     load.state === "ready"
       ? load.reporters
-          .filter((r) => !q || [r.name, r.slugCode, r.districtCode, r.phone, ...r.emails].some((t) => t.toLowerCase().includes(q)))
+          .filter((r) => !q || [r.name, r.slugCode, r.districtCode, ...r.phones, ...r.emails].some((t) => t.toLowerCase().includes(q)))
           .sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name))
       : [];
 
@@ -131,7 +131,7 @@ export default function ReportersPage() {
                       <Box component="td" sx={{ wordBreak: "break-all" }}>
                         {r.emails.length ? r.emails.map((e) => <Box key={e}>{e}</Box>) : <Box component="span" sx={{ color: "text.secondary" }}>None</Box>}
                       </Box>
-                      <Box component="td" sx={{ whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>{r.phone || <Box component="span" sx={{ color: "text.secondary" }}>None</Box>}</Box>
+                      <Box component="td" sx={{ whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>{r.phones.length ? r.phones.map((n) => <Box key={n}>{n}</Box>) : <Box component="span" sx={{ color: "text.secondary" }}>None</Box>}</Box>
                       <Box component="td">
                         <Typography component="span" sx={{ fontSize: "0.75rem", fontWeight: 600, color: r.active ? "success.main" : "text.secondary" }}>
                           {r.active ? "Active" : "Inactive"}
