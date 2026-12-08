@@ -7,9 +7,9 @@
 //   access:    each read is asked for only when this person's pages and permissions allow it, so a /reporters- or
 //              /access-only login never gets refusals for the story list
 import React, { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { DEFAULT_FILTERS, District, FeedEntry, FetchRun, FootageSearch, FootageSearchQuery, FtpFolder, FtpListing, InboxFilters, IntakeItem, KindCounts, StoryDraft, TagChoices, TagEdit, TagName, TagSaveResult, EventChoice } from "@/types/desk";
+import { ApproveOutcome, DEFAULT_FILTERS, District, DistrictChoice, DistrictFlags, FeedEntry, FetchRun, FootageSearch, FootageSearchQuery, FtpFolder, FtpListing, InboxFilters, IntakeItem, KindCounts, StoryDraft, TagChoices, TagEdit, TagName, TagSaveResult, EventChoice } from "@/types/desk";
 import { ACCESS_CHANGED, api, API_URL, ApiError, isForbidden } from "@/lib/api";
-import { ApiDistrict, ApiItem, ApiItemList, ApiReporter, itemOf, keepDetail, rejectBody, toDistrict, toFootageSearch, toFtpListing, toIntakeItem, toKindCounts } from "@/lib/apiItems";
+import { ApiDistrict, ApiItem, ApiItemList, ApiReporter, districtNeeded, itemOf, keepDetail, rejectBody, toDistrict, toDistrictFlags, toFootageSearch, toFtpListing, toIntakeItem, toKindCounts } from "@/lib/apiItems";
 import { matchesFilters, rangeWindow, toIstIso } from "@/lib/ist";
 import { dayOf } from "@/lib/slug";
 import { Access, can, canLoadStories, isRole, Role } from "@/lib/rbac";
@@ -54,6 +54,12 @@ function itemsQuery(filters: InboxFilters, full: boolean): string {
   if (to !== null) q.set("to", toIstIso(to));
   if (filters.district) q.set("district", filters.district);
   return q.toString();
+}
+
+/** The parts of GET /desk/meta the desk reads here */
+interface ApiMeta {
+  brain?: { tags_ui?: boolean; beats: string[]; urgency: string[]; sensitivity: string[]; max_entities: number } | null;
+  district?: { suggest?: boolean | null; at_approve?: boolean | null } | null;
 }
 
 interface Pending {
@@ -284,9 +290,22 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     [save]
   );
 
+  /** Each story's actions, one after another: no two POSTs for one story overlap, from any button, and each starts
+   *  after the previous one's answer is merged (Approve right after "Use" carries the district). */
+  const queues = useRef(new Map<string, Promise<unknown>>());
+  const queued = useCallback(<T,>(id: string, fn: () => Promise<T>): Promise<T> => {
+    const run = (queues.current.get(id) ?? Promise.resolve()).catch(() => undefined).then(fn);
+    queues.current.set(id, run);
+    const done = () => {
+      if (queues.current.get(id) === run) queues.current.delete(id);
+    };
+    run.then(done, done);
+    return run;
+  }, []);
+
   /** Run a backend action on one story and take the story it returns. */
   const act = useCallback(
-    async (id: string, path: string, body?: unknown) => {
+    (id: string, path: string, body?: unknown) => queued(id, async () => {
       try {
         await flush(id);
         const res = await api<{ item: ApiItem }>(path, { method: "POST", body });
@@ -296,12 +315,50 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
         fail(err);
         load().catch(() => undefined);
       }
-    },
-    [flush, merge, load, fail]
+    }),
+    [queued, flush, merge, load, fail]
   );
 
   const resetSlug = useCallback((id: string) => void act(id, `/desk/items/${id}/slug/reset`), [act]);
-  const approve = useCallback((id: string) => void act(id, `/desk/items/${id}/approve`), [act]);
+  /** Approve, with the district picked in the dialog when there was one. A 409 district_needed is not a failure: the
+   *  card opens the district dialog with the backend's suggestion. */
+  const approve = useCallback(
+    (id: string, district?: DistrictChoice): Promise<ApproveOutcome> => queued(id, async () => {
+      const body = !district ? undefined : "noDistrict" in district ? { no_district: true } : { district_code: district.code };
+      try {
+        await flush(id);
+        const res = await api<{ item: ApiItem }>(`/desk/items/${id}/approve`, { method: "POST", body });
+        if (res.item?.media) merge(res.item);
+        else await load();
+        return { status: "done" };
+      } catch (err) {
+        const needed = err instanceof ApiError && err.status === 409 ? districtNeeded(err.detail) : null;
+        if (needed) return { status: "district_needed", ...needed };
+        fail(err);
+        load().catch(() => undefined);
+        return { status: "failed" };
+      }
+    }),
+    [queued, flush, merge, load, fail]
+  );
+
+  /** The story's district, or "no district" (code null). The reply is the story, which then counts as decided. */
+  const setDistrict = useCallback(
+    (id: string, code: string | null): Promise<string | null> => queued(id, async () => {
+      try {
+        await flush(id);
+        const res = await api<ApiItem | { item: ApiItem }>(`/desk/items/${id}/district`, { method: "POST", body: { code } });
+        merge(itemOf(res));
+        return null;
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 422) return "That district is not on the desk's list. Pick another.";
+        if (err instanceof ApiError && err.status === 404) return "The desk cannot set a district yet. The backend needs the update.";
+        if (isForbidden(err)) return ACCESS_CHANGED;
+        return err instanceof Error ? err.message : "The district was not saved. Try again.";
+      }
+    }),
+    [queued, flush, merge]
+  );
 
   /** Read / unread for the signed-in user: the badge changes at once, then the backend is told. A refusal puts
    *  the old count back without a notice; it is only a badge. */
@@ -371,15 +428,48 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     [flush, merge, reloadOne]
   );
 
-  const choices = useRef<Promise<TagChoices | null> | null>(null);
-  const tagChoices = useCallback(() => {
-    choices.current ??= api<{ brain?: { tags_ui?: boolean; beats: string[]; urgency: string[]; sensitivity: string[]; max_entities: number } }>("/desk/meta")
-      .then((m) => (m.brain ? { tagsUi: !!m.brain.tags_ui, beats: m.brain.beats, urgency: m.brain.urgency, sensitivity: m.brain.sensitivity, maxEntities: m.brain.max_entities } : null))
-      .catch(() => {
-        choices.current = null; // try again next time
-        return null;
+  /** GET /desk/meta, asked once and shared; null when it failed (the cache is cleared so the next ask tries again) */
+  const metaReq = useRef<Promise<ApiMeta | null> | null>(null);
+  const meta = useCallback(() => {
+    metaReq.current ??= api<ApiMeta>("/desk/meta").catch(() => {
+      metaReq.current = null; // try again next time
+      return null;
+    });
+    return metaReq.current;
+  }, []);
+  const tagChoices = useCallback(
+    () =>
+      meta().then((m): TagChoices | null =>
+        m?.brain ? { tagsUi: !!m.brain.tags_ui, beats: m.brain.beats, urgency: m.brain.urgency, sensitivity: m.brain.sensitivity, maxEntities: m.brain.max_entities } : null
+      ),
+    [meta]
+  );
+
+  /** The district picker's list: /desk/locations (code and name), with the Hindi names /desk/districts has. A failed
+   *  request is asked again next time; without it the districts list stands in. */
+  const locationsReq = useRef<Promise<{ code: string; name: string }[] | null> | null>(null);
+  const districtsRef = useRef(districts);
+  useEffect(() => {
+    districtsRef.current = districts;
+  }, [districts]);
+  const districtChoices = useCallback(() => {
+    locationsReq.current ??= api<{ locations?: { code: string; name: string }[] }>("/desk/locations")
+      .then((r) => {
+        const list = (r.locations ?? []).filter((l) => typeof l.code === "string" && l.code);
+        return list.length ? list : null;
+      })
+      .catch(() => null)
+      .then((list) => {
+        if (!list) locationsReq.current = null; // asked again next time
+        return list;
       });
-    return choices.current;
+    // The Hindi names are added on every read, so they are there as soon as /desk/districts has loaded
+    return locationsReq.current.then((list): District[] | null => {
+      const known = districtsRef.current;
+      if (!list) return known.length ? known : null;
+      const hi = new Map(known.map((d) => [d.code, d.nameHi ?? null]));
+      return list.map((l) => ({ code: l.code, name: l.name || l.code, nameHi: hi.get(l.code) ?? null }));
+    });
   }, []);
 
   const eventChoices = useCallback(async (id: string, q = ""): Promise<EventChoice[] | null> => {
@@ -395,17 +485,22 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
 
   // The tag row shows only when the backend switches it on (BRAIN_TAGS_UI_ENABLED). A failed /desk/meta is asked
   // again a few times, so one network blip at load does not hide the row for the whole session (review R6).
+  // The district switches come from the same answer; missing (older backend) keeps both district pieces hidden.
   const [tagsUi, setTagsUi] = useState(false);
+  const [districtFlags, setDistrictFlags] = useState<DistrictFlags | null>(null);
   useEffect(() => {
     if (!detailAllowed) return;
     let live = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const ask = (attempt: number) => {
-      void tagChoices().then((c) => {
+      void meta().then((m) => {
         if (!live) return;
-        if (c) setTagsUi(c.tagsUi);
-        // retry only a failed request (it clears the cache); an answer without brain settings is final
-        else if (choices.current === null && attempt < META_RETRIES) timer = setTimeout(() => ask(attempt + 1), META_RETRY_MS * 2 ** attempt);
+        if (m) {
+          setTagsUi(!!m.brain?.tags_ui);
+          setDistrictFlags(toDistrictFlags(m.district));
+        }
+        // retry only a failed request (it clears the cache); an answer without these settings is final
+        else if (attempt < META_RETRIES) timer = setTimeout(() => ask(attempt + 1), META_RETRY_MS * 2 ** attempt);
       });
     };
     ask(0);
@@ -413,7 +508,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       live = false;
       if (timer) clearTimeout(timer);
     };
-  }, [detailAllowed, tagChoices]);
+  }, [detailAllowed, meta]);
   const reopen = useCallback((id: string) => void act(id, `/desk/items/${id}/reopen`), [act]);
   const retryDownload = useCallback((itemId: string, mediaId: string) => void act(itemId, `/desk/media/${mediaId}/retry`), [act]);
   const pushFeedUpdate = useCallback((itemId: string) => void act(itemId, `/desk/items/${itemId}/publish-update`), [act]);
@@ -566,6 +661,9 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       applyAi: () => {},
       cycleAiHeadline: () => {},
       approve,
+      districtFlags,
+      setDistrict,
+      districtChoices,
       reject,
       reopen,
       retryDownload,
@@ -583,7 +681,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       browseFtp,
       searchFootage,
     }),
-    [shownItems, folders, feed, runs, reviewer, role, access, users, reporters, notice, setUserRole, refresh, updateDraft, resetSlug, setReporter, setTags, tagChoices, eventChoices, tagsUi, approve, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, filters, setFilters, kindCounts, storiesAllowed, districts, recheckFootage, setFootage, browseFtp, searchFootage, markRead, markUnread]
+    [shownItems, folders, feed, runs, reviewer, role, access, users, reporters, notice, setUserRole, refresh, updateDraft, resetSlug, setReporter, setTags, tagChoices, eventChoices, tagsUi, approve, districtFlags, setDistrict, districtChoices, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, filters, setFilters, kindCounts, storiesAllowed, districts, recheckFootage, setFootage, browseFtp, searchFootage, markRead, markUnread]
   );
 
   return <DeskContext.Provider value={value}>{children}</DeskContext.Provider>;

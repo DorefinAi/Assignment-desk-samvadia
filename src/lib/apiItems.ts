@@ -1,6 +1,6 @@
 // The backend's item JSON (app/serialize.py item_out) and how it becomes the desk's IntakeItem.
 import { API_URL } from "./api";
-import { AiSuggestion, Attachment, AttachmentKind, DeskEvent, District, DownloadState, Footage, FOOTAGE_STATUSES, FootageFile, FootagePreviewState, FootageSearch, FootageStatus, FtpListing, IntakeItem, ITEM_KINDS, ItemKind, KindCounts, ParsedSlug, Priority, ReviewState, Source, Stage, ThreadMessage, BrainTags, TagSource } from "@/types/desk";
+import { AiSuggestion, Attachment, AttachmentKind, DeskEvent, District, DownloadState, Footage, FOOTAGE_STATUSES, FootageFile, FootagePreviewState, FootageSearch, FootageStatus, FtpListing, IntakeItem, ITEM_KINDS, ItemKind, KindCounts, ParsedSlug, Priority, ReviewState, Source, Stage, ThreadMessage, BrainTags, TagSource, DistrictFlags, DistrictSuggestion, DistrictSuggestionSource } from "@/types/desk";
 
 export interface ApiReporter {
   id: string;
@@ -129,6 +129,45 @@ export interface ApiItem {
   unread_count?: number | null;
   /** Brain phase 1 tags (desk answers only); missing on an older backend */
   brain_tags?: ApiBrainTags | null;
+  /** The suggested district and whether the desk already chose one; missing on an older backend */
+  district_suggestion?: ApiDistrictSuggestion | null;
+  district_decided?: boolean | null;
+}
+
+export interface ApiDistrictSuggestion {
+  code: string;
+  name?: string | null;
+  name_hi?: string | null;
+  source?: string | null;
+  reason?: string | null;
+}
+
+const SUGGESTION_SOURCES: DistrictSuggestionSource[] = ["dateline", "start_code", "slug", "text", "sender_usual"];
+
+/** undefined when the field is missing (older backend: the line stays hidden), null when the backend has none */
+export function toDistrictSuggestion(s: ApiDistrictSuggestion | null | undefined): DistrictSuggestion | null | undefined {
+  if (s === undefined) return undefined;
+  if (!s || typeof s.code !== "string" || !s.code) return null;
+  return {
+    code: s.code,
+    name: s.name || s.code,
+    nameHi: s.name_hi ?? null,
+    source: SUGGESTION_SOURCES.find((x) => x === s.source) ?? null,
+    reason: (s.reason ?? "").trim(),
+  };
+}
+
+/** GET /desk/meta "district": null when an older backend sends none (both pieces hidden) */
+export function toDistrictFlags(d: { suggest?: boolean | null; at_approve?: boolean | null } | null | undefined): DistrictFlags | null {
+  if (!d || typeof d !== "object") return null;
+  return { suggest: !!d.suggest, atApprove: !!d.at_approve };
+}
+
+/** A 409 from approve whose detail is {code: "district_needed", message, suggestion} */
+export function districtNeeded(detail: unknown): { message: string; suggestion: DistrictSuggestion | null } | null {
+  if (!detail || typeof detail !== "object" || (detail as { code?: unknown }).code !== "district_needed") return null;
+  const d = detail as { message?: unknown; suggestion?: ApiDistrictSuggestion | null };
+  return { message: typeof d.message === "string" ? d.message : "Pick a district for this story first.", suggestion: toDistrictSuggestion(d.suggestion ?? null) ?? null };
 }
 
 type ApiTagSource = TagSource | string | null;
@@ -391,6 +430,8 @@ export function toIntakeItem(item: ApiItem): IntakeItem {
     unreadCount: typeof item.unread_count === "number" ? Math.max(0, item.unread_count) : undefined,
     partial: item.body === undefined || item.media === undefined,
     brainTags: toBrainTags(item.brain_tags),
+    districtSuggestion: toDistrictSuggestion(item.district_suggestion),
+    districtDecided: typeof item.district_decided === "boolean" ? item.district_decided : undefined,
   };
 }
 
@@ -398,5 +439,8 @@ export function toIntakeItem(item: ApiItem): IntakeItem {
  *  what is already known about the story: keep the earlier copy's values for whatever was left out. */
 export function keepDetail(next: ApiItem, prev: ApiItem | undefined): ApiItem {
   if (!prev) return next;
-  return { ...next, body: next.body ?? prev.body, media: next.media ?? prev.media, messages: next.messages ?? prev.messages, desk_events: next.desk_events ?? prev.desk_events, brain_tags: next.brain_tags ?? prev.brain_tags };
+  return { ...next, body: next.body ?? prev.body, media: next.media ?? prev.media, messages: next.messages ?? prev.messages, desk_events: next.desk_events ?? prev.desk_events, brain_tags: next.brain_tags ?? prev.brain_tags,
+    // null is an answer ("no suggestion"); only a reply that leaves the field out keeps the earlier one
+    district_suggestion: next.district_suggestion !== undefined ? next.district_suggestion : prev.district_suggestion,
+    district_decided: next.district_decided ?? prev.district_decided };
 }

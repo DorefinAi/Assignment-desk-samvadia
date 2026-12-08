@@ -8,7 +8,7 @@ import { Box, Button, CircularProgress, Typography } from "@mui/material";
 import { Check, FolderTree, Pencil, Rss, X } from "lucide-react";
 import { useDesk } from "@/providers/DeskProvider";
 import { useCan } from "@/hooks/useCan";
-import { IntakeItem } from "@/types/desk";
+import { DistrictSuggestion, IntakeItem } from "@/types/desk";
 import { slugError } from "@/lib/slug";
 import { MONO } from "@/components/common/shared";
 import ThreadView from "./ThreadView";
@@ -17,6 +17,8 @@ const cardShadow = "0 1px 0.5px rgba(11, 20, 26, 0.13)";
 import RejectDialog from "./RejectDialog";
 import FootagePanel from "./FootagePanel";
 import StoryTags from "./StoryTags";
+import DistrictLine from "./DistrictLine";
+import DistrictDialog from "./DistrictDialog";
 import FtpPickerDialog from "./FtpPickerDialog";
 import { useChatColors } from "./chatTheme";
 import ChatAvatar from "./ChatAvatar";
@@ -39,6 +41,19 @@ export default function StoryBlock({ item, onEdit, viewerContainer, highlight, s
   const c = useChatColors();
   const [rejecting, setRejecting] = useState(false);
   const [picking, setPicking] = useState(false);
+  // Approve's district step: open with the suggestion to start from, and the backend's reason when it asked (409)
+  const [askDistrict, setAskDistrict] = useState<{ suggestion: DistrictSuggestion | null; message?: string } | null>(null);
+  // One district or approve action at a time on this story: while one runs, Approve, Use and Change wait (the
+  // provider also queues each story's POSTs, so other entry points cannot overlap either)
+  const [acting, setActing] = useState(false);
+  const exclusive = async <T,>(fn: () => Promise<T>): Promise<T> => {
+    setActing(true);
+    try {
+      return await fn();
+    } finally {
+      setActing(false);
+    }
+  };
   const canReview = useCan("intake.review");
   const canManageFeed = useCan("feed.manage");
   const canSeeFtp = useCan("ftp.view");
@@ -102,6 +117,19 @@ export default function StoryBlock({ item, onEdit, viewerContainer, highlight, s
             : null;
   const warn = canReview && decidable && (problem || failed > 0);
 
+  // With the backend's at-approve switch on, a story with no district (and no "no district" decision) asks for one
+  // first; every other story approves at once, as before
+  const needsDistrict = !!desk.districtFlags?.atApprove && !item.district && !item.districtDecided;
+  const onApprove = async () => {
+    if (needsDistrict) {
+      setAskDistrict({ suggestion: item.districtSuggestion ?? null });
+      return;
+    }
+    const res = await exclusive(() => desk.approve(item.id));
+    // The backend still wanted a district (the desk's copy was out of date): ask for it here
+    if (res.status === "district_needed") setAskDistrict({ suggestion: res.suggestion ?? item.districtSuggestion ?? null, message: res.message });
+  };
+
   return (
     <>
     {dayLabel && (
@@ -157,6 +185,8 @@ export default function StoryBlock({ item, onEdit, viewerContainer, highlight, s
       </Box>
 
       {/* Brain phase 1: the story's tags, who set each, and the desk's confirm / edit */}
+      {canReview && decidable && <DistrictLine item={item} meta={c.meta} busy={acting} exclusive={exclusive} />}
+
       {desk.tagsUi && item.brainTags && <StoryTags item={item} tags={item.brainTags} canEdit={canReview && decidable} />}
 
       {item.stage === "rejected" && item.rejectReason && (
@@ -175,7 +205,7 @@ export default function StoryBlock({ item, onEdit, viewerContainer, highlight, s
             <Button variant="outlined" size="small" color="error" onClick={() => setRejecting(true)} startIcon={<X size={13} />} sx={{ ...small, backgroundColor: c.bubble }}>
               Reject
             </Button>
-            <Button variant="contained" size="small" onClick={() => desk.approve(item.id)} disabled={!!problem} startIcon={<Check size={13} />} sx={small}>
+            <Button variant="contained" size="small" onClick={onApprove} disabled={!!problem || acting} aria-haspopup={needsDistrict ? "dialog" : undefined} startIcon={<Check size={13} />} sx={small}>
               Approve
             </Button>
           </>
@@ -200,6 +230,28 @@ export default function StoryBlock({ item, onEdit, viewerContainer, highlight, s
           onReject={(reason, n, tagsRight) => {
             desk.reject(item.id, reason, n, tagsRight);
             setRejecting(false);
+          }}
+        />
+      )}
+      {askDistrict && (
+        <DistrictDialog
+          title="District for this story"
+          subtitle={item.draft.headline || item.draft.slug}
+          message={askDistrict.message ?? "Approved files are saved in the district's FTP folder. Pick one, or save the story without a district."}
+          urgent={!!askDistrict.message}
+          suggestion={askDistrict.suggestion}
+          confirmLabel="Approve"
+          onClose={() => setAskDistrict(null)}
+          onConfirm={async (choice) => {
+            const res = await exclusive(() => desk.approve(item.id, choice));
+            if (res.status === "district_needed") {
+              setAskDistrict((a) => (a ? { ...a, message: res.message } : a));
+              return res.message;
+            }
+            // A failed approve keeps the dialog and the pick, so trying again is one click; the notice says why
+            if (res.status === "failed") return "Approve failed. See the notice at the top and try again.";
+            setAskDistrict(null);
+            return null;
           }}
         />
       )}

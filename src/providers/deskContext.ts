@@ -3,7 +3,7 @@
 // What every desk screen reads and calls. Two providers fill it: the demo one (sample data, the default)
 // and the backend one (NEXT_PUBLIC_API_URL set). Screens never know which one they have.
 import { createContext, useContext } from "react";
-import { ActivityEntry, District, EventChoice, FeedEntry, FetchRun, FootageSearch, FootageSearchQuery, FtpFolder, FtpListing, InboxFilters, IntakeItem, KindCounts, StoryDraft, TagChoices, TagEdit, TagName, TagSaveResult } from "@/types/desk";
+import { ActivityEntry, ApproveOutcome, District, DistrictChoice, DistrictFlags, EventChoice, FeedEntry, FetchRun, FootageSearch, FootageSearchQuery, FtpFolder, FtpListing, InboxFilters, IntakeItem, KindCounts, StoryDraft, TagChoices, TagEdit, TagName, TagSaveResult } from "@/types/desk";
 import { Access, Role } from "@/lib/rbac";
 import { DeskUser } from "@/data/users";
 
@@ -48,7 +48,16 @@ export interface DeskContextValue {
   setReporter: (id: string, reporterId: string) => void;
   applyAi: (id: string, part: "headline" | "body" | "all") => void;
   cycleAiHeadline: (id: string) => void;
-  approve: (id: string) => void;
+  /** district: what the desk picked in the Approve district dialog. Resolves to "district_needed" when the backend
+   *  wants a district first (the card then opens the dialog). */
+  approve: (id: string, district?: DistrictChoice) => Promise<ApproveOutcome>;
+  /** The backend's district switches; null when it sends none (no suggestion line, no district step at Approve) */
+  districtFlags: DistrictFlags | null;
+  /** Set the story's district (code), or "no district" (null: the files go to Vartamaan_DND). Resolves to an error,
+   *  or null when saved. */
+  setDistrict: (id: string, code: string | null) => Promise<string | null>;
+  /** Every district the desk can pick (GET /desk/locations, with Hindi names where known); null when they did not load */
+  districtChoices: () => Promise<District[] | null>;
   /** tagsConfirmed: the desk ticked "Tags are right", so the decision carries a complete training label */
   reject: (id: string, reason: string, note?: string, tagsConfirmed?: boolean) => void;
   /** Change story tags and/or mark them right unchanged (each becomes "human"). Resolves to an error, or null. */

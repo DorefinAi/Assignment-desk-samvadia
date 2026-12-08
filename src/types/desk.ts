@@ -148,7 +148,40 @@ export interface IntakeItem {
   unreadCount?: number;
   /** Brain phase 1: the 7 story tags and who set each; missing on an older backend (the tag row stays hidden) */
   brainTags?: BrainTags;
+  /** The district the backend would file the story under, with why; null when it has none, missing on an older
+   *  backend (the suggestion line stays hidden) */
+  districtSuggestion?: DistrictSuggestion | null;
+  /** The desk already chose a district, or chose "no district" (Vartamaan_DND); missing on an older backend */
+  districtDecided?: boolean;
 }
+
+/** Where a suggested district came from */
+export type DistrictSuggestionSource = "dateline" | "start_code" | "slug" | "text" | "sender_usual";
+
+export interface DistrictSuggestion {
+  code: string;
+  name: string;
+  nameHi: string | null;
+  /** Unknown values from a newer backend are kept as null */
+  source: DistrictSuggestionSource | null;
+  /** Short English reason, e.g. "dateline लाखेरी" */
+  reason: string;
+}
+
+/** The backend's district switches (GET /desk/meta "district"); null on an older backend, which hides both pieces */
+export interface DistrictFlags {
+  /** Show the suggested district on the story */
+  suggest: boolean;
+  /** Approve asks for a district when the story has none */
+  atApprove: boolean;
+}
+
+/** What the desk picked at Approve: a district, or "no district" (the files go to Vartamaan_DND) */
+export type DistrictChoice = { code: string } | { noDistrict: true };
+
+/** How an approve went: done, refused because the story needs a district first (409 district_needed), or failed
+ *  (the desk notice says why) */
+export type ApproveOutcome = { status: "done" } | { status: "district_needed"; message: string; suggestion: DistrictSuggestion | null } | { status: "failed" };
 
 /** Who set a tag: code (rule), the model (ai), or the desk, which changed or confirmed it (human) */
 export type TagSource = "rule" | "ai" | "human" | null;

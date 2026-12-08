@@ -1,10 +1,10 @@
 "use client";
 
 import React, { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityEntry, DEFAULT_FILTERS, FeedEntry, FetchRun, FtpFolder, InboxFilters, IntakeItem, StoryDraft } from "@/types/desk";
+import { ActivityEntry, ApproveOutcome, DEFAULT_FILTERS, District, DistrictChoice, DistrictFlags, FeedEntry, FetchRun, FtpFolder, InboxFilters, IntakeItem, StoryDraft } from "@/types/desk";
 import { matchesFilters } from "@/lib/ist";
 import { buildInitialState, DeskState, INCOMING, toIncomingItem } from "@/data/intakeData";
-import { buildSlug, dayOf, relocateSlug, slugError, uniqueSlug } from "@/lib/slug";
+import { buildSlug, dayOf, LOCATIONS, relocateSlug, slugError, uniqueSlug } from "@/lib/slug";
 import { Access, assignableRoles, canManageUser, Role, ROLE_META } from "@/lib/rbac";
 import { DeskUser, USERS } from "@/data/users";
 import { apiEnabled } from "@/lib/api";
@@ -32,6 +32,20 @@ const patchItem = (s: DeskState, id: string, fn: (item: IntakeItem) => IntakeIte
   items: s.items.map((it) => (it.id === id ? fn(it) : it)),
 });
 
+// Demo districts for the district picker, with their Hindi names
+const DEMO_HI: Record<string, string> = { JPR: "जयपुर", JDH: "जोधपुर", KOT: "कोटा", UDR: "उदयपुर", AJM: "अजमेर", BKN: "बीकानेर", ALW: "अलवर", BHL: "भीलवाड़ा", SKR: "सीकर", BRT: "भरतपुर", SGN: "श्रीगंगानगर", SWM: "सवाई माधोपुर", BMR: "बाड़मेर", BUN: "बूंदी", TNK: "टोंक" };
+const DEMO_DISTRICTS: District[] = [...LOCATIONS.filter((l) => l.code !== "DEL"), { code: "BUN", name: "Bundi" }, { code: "TNK", name: "Tonk" }]
+  .map((l) => ({ ...l, nameHi: DEMO_HI[l.code] ?? null }))
+  .sort((a, b) => a.name.localeCompare(b.name));
+/** Both district pieces on, so the demo shows them */
+const DEMO_DISTRICT_FLAGS: DistrictFlags = { suggest: true, atApprove: true };
+
+/** Sample data: the first WhatsApp story to review gets a suggested district, as the backend would send it */
+function withDemoSuggestion(s: DeskState): DeskState {
+  const first = s.items.find((i) => i.source === "whatsapp" && i.stage === "new");
+  return first ? patchItem(s, first.id, (it) => ({ ...it, districtDecided: false, districtSuggestion: { code: "BUN", name: "Bundi", nameHi: "बूंदी", source: "dateline", reason: "dateline लाखेरी" } })) : s;
+}
+
 /** The backend when NEXT_PUBLIC_API_URL is set; otherwise the sample data below. */
 export function DeskProvider(props: { reviewer: string; access: Access; children: ReactNode }) {
   return apiEnabled ? <ApiDeskProvider {...props} /> : <DemoDeskProvider {...props} />;
@@ -39,7 +53,7 @@ export function DeskProvider(props: { reviewer: string; access: Access; children
 
 function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; access: Access; children: ReactNode }) {
   const role = access.role;
-  const [state, setState] = useState<DeskState>(buildInitialState);
+  const [state, setState] = useState<DeskState>(() => withDemoSuggestion(buildInitialState()));
   // Sample data has no kind, district or footage, so only the time filter does anything here
   const [filters, setFilterState] = useState<InboxFilters>(() => ({ ...DEFAULT_FILTERS, range: "today" }));
   const setFilters = useCallback((patch: Partial<InboxFilters>) => setFilterState((f) => ({ ...f, ...patch })), []);
@@ -181,8 +195,30 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
   }, []);
 
   // ─── Decisions ─────────────────────────────────────────────────────────────
+  /** Set the district, or "no district" (null), in memory */
+  const setDistrict = useCallback(async (id: string, code: string | null): Promise<string | null> => {
+    const district = code === null ? null : DEMO_DISTRICTS.find((d) => d.code === code);
+    if (district === undefined) return "That district is not on the desk's list. Pick another.";
+    setState((s) => patchItem(s, id, (it) => ({ ...it, district, districtDecided: true, districtSuggestion: null })));
+    return null;
+  }, []);
+
+  // The latest items for approve, so an approve right after "Use" sees the district just set
+  const itemsNow = useRef(state.items);
+  useEffect(() => {
+    itemsNow.current = state.items;
+  }, [state.items]);
+
   const approve = useCallback(
-    (id: string) => {
+    async (id: string, choice?: DistrictChoice): Promise<ApproveOutcome> => {
+      const before = itemsNow.current.find((i) => i.id === id);
+      // As the backend does: "no district" on a story that already has one is refused (422)
+      if (choice && "noDistrict" in choice && before?.district) return { status: "failed" };
+      if (choice) await setDistrict(id, "noDistrict" in choice ? null : choice.code);
+      // As the backend does with the switch on: no district and none given is refused, with the suggestion
+      else if (before && !before.district && !before.districtDecided) {
+        return { status: "district_needed", message: "Pick a district for this story, or save it in Vartamaan_DND.", suggestion: before.districtSuggestion ?? null };
+      }
       setState((s) => log(patchItem(s, id, (it) => ({ ...it, stage: "filing", reviewedBy: reviewer, rejectReason: undefined })), `Approved “${s.items.find((i) => i.id === id)?.draft.headline}”`, "success"));
 
       // Step 1: create the FTP folder and copy the downloaded media into it
@@ -217,8 +253,9 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
           return log(next, `Added ${item.draft.slug} to the RSS feed`, "success");
         });
       }, STEP_MS * 2);
+      return { status: "done" };
     },
-    [reviewer]
+    [reviewer, setDistrict]
   );
 
   const reject = useCallback(
@@ -305,6 +342,9 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
       applyAi,
       cycleAiHeadline,
       approve,
+      districtFlags: DEMO_DISTRICT_FLAGS,
+      setDistrict,
+      districtChoices: () => Promise.resolve(DEMO_DISTRICTS),
       reject,
       reopen,
       retryDownload,
@@ -322,7 +362,7 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
       markRead,
       markUnread,
     }),
-    [state, shownItems, filters, setFilters, reviewer, role, access, users, setUserRole, refresh, updateDraft, resetSlug, applyAi, cycleAiHeadline, approve, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, markRead, markUnread]
+    [state, shownItems, filters, setFilters, reviewer, role, access, users, setUserRole, refresh, updateDraft, resetSlug, applyAi, cycleAiHeadline, approve, setDistrict, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, markRead, markUnread]
   );
 
   return <DeskContext.Provider value={value}>{children}</DeskContext.Provider>;
