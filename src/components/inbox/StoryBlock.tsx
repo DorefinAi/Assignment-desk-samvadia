@@ -4,8 +4,8 @@
 // with the story's slug, status and decision buttons right under the messages they decide on.
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Box, Button, CircularProgress, Typography } from "@mui/material";
-import { Check, FolderTree, Pencil, Rss, X } from "lucide-react";
+import { Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, Typography } from "@mui/material";
+import { Check, FolderTree, Layers, Pencil, Rss, Split, X } from "lucide-react";
 import { useDesk } from "@/providers/DeskProvider";
 import { useCan } from "@/hooks/useCan";
 import { DistrictSuggestion, IntakeItem } from "@/types/desk";
@@ -23,6 +23,20 @@ import FtpPickerDialog from "./FtpPickerDialog";
 import { useChatColors } from "./chatTheme";
 import ChatAvatar from "./ChatAvatar";
 
+/** Merge selection: one tick per story (a merge works on whole stories, owner 8 Dec 2026) */
+export interface StorySelect {
+  checked: boolean;
+  onToggle: () => void;
+  /** Says which story the tick is for, e.g. "Select story JPR-081226-FIRE for merging" */
+  label: string;
+}
+
+/** A click on these inside the messages does its own thing (play, open, retry, show quoted email), never ticks */
+const OWN_CLICK = "button, a, input, label, textarea, select, video, audio, [role=button], [role=link]";
+
+/** How long a click on a message waits for a second click (a double-click) before it ticks the story */
+const DOUBLE_CLICK_MS = 250;
+
 const STATUS: Record<IntakeItem["stage"], string> = { new: "To review", filing: "Sending to Octopus", filed: "Sending to Octopus", published: "In the feed", rejected: "Rejected" };
 
 interface StoryBlockProps {
@@ -34,13 +48,31 @@ interface StoryBlockProps {
   showAvatar?: boolean;
   /** "Today" and so on, above the first story of a day */
   dayLabel?: string;
+  /** While the desk selects stories to merge: the story's tick (shown on each of its messages) */
+  select?: StorySelect | null;
 }
 
-export default function StoryBlock({ item, onEdit, viewerContainer, highlight, showAvatar, dayLabel }: StoryBlockProps) {
+export default function StoryBlock({ item, onEdit, viewerContainer, highlight, showAvatar, dayLabel, select = null }: StoryBlockProps) {
   const desk = useDesk();
   const c = useChatColors();
   const [rejecting, setRejecting] = useState(false);
   const [picking, setPicking] = useState(false);
+  // Un-merge: the confirm is open; its error, when the backend refused
+  const [unmerging, setUnmerging] = useState(false);
+  // A click on a message ticks the story a moment later, so the second click of a double-click (selecting a word)
+  // can call it off (review R7)
+  const tickTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (tickTimer.current) clearTimeout(tickTimer.current);
+  }, []);
+  // The selection closed (Done, Cancel, Edit story, a merge): a tick still waiting is called off (review F2)
+  const selecting = !!select;
+  useEffect(() => {
+    if (!selecting && tickTimer.current) {
+      clearTimeout(tickTimer.current);
+      tickTimer.current = null;
+    }
+  }, [selecting]);
   // Approve's district step: open with the suggestion to start from, and the backend's reason when it asked (409)
   const [askDistrict, setAskDistrict] = useState<{ suggestion: DistrictSuggestion | null; message?: string } | null>(null);
   // One district or approve action at a time on this story: while one runs, Approve, Use and Change wait (the
@@ -71,6 +103,9 @@ export default function StoryBlock({ item, onEdit, viewerContainer, highlight, s
   // The story's footage sits beside its text on a wide screen, found or not, so the desk reads the script and sees what
   // came with it (or Re-check / Pick folder when nothing did) at once; never under the text (owner, 3 Dec 2026)
   const sideBySide = !!item.footage;
+  // Merge (module B): this story holds others; they can be split again until it is decided and in the feed
+  const mergedCount = item.mergedCount ?? item.mergedFrom?.length ?? 0;
+  const canUnmerge = canReview && decidable && mergedCount > 0 && item.intakeState !== "on_ftp";
 
   // Showing the story marks it read for this user, and so does a new message arriving while it shows and the
   // tab is visible. "Mark as unread" only changes the count, never what arrived, so its badge stays.
@@ -130,6 +165,39 @@ export default function StoryBlock({ item, onEdit, viewerContainer, highlight, s
     if (res.status === "district_needed") setAskDistrict({ suggestion: res.suggestion ?? item.districtSuggestion ?? null, message: res.message });
   };
 
+  // The result, good or bad, is the desk notice (the provider sets it, review R6); the dialog closes either way and
+  // focus goes back to the Un-merge button, or to the card when the button is gone
+  const onUnmerge = async () => {
+    await exclusive(() => desk.unmerge(item.id));
+    setUnmerging(false);
+  };
+
+  /** While selecting: a plain click on the story's messages ticks it (review R2 / R7) */
+  const onMessagesClick = (e: React.MouseEvent<HTMLElement>) => {
+    if (!select) return;
+    const box = e.currentTarget;
+    const target = e.target as Node;
+    // React passes clicks from portals (the photo / video viewer) up this tree too: only clicks on the messages count
+    if (!box.contains(target)) return;
+    // Something with its own click (play, open, retry, show quoted email), between the target and this box
+    for (let n: Node | null = target; n && n !== box; n = n.parentNode) if (n instanceof Element && n.matches(OWN_CLICK)) return;
+    // A double-click selects a word: its second click calls the first one's tick off
+    if (e.detail > 1) {
+      if (tickTimer.current) clearTimeout(tickTimer.current);
+      tickTimer.current = null;
+      return;
+    }
+    // Text being selected inside these messages is not a tick; a selection elsewhere on the page does not matter
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed && sel.toString().trim() && ((sel.anchorNode && box.contains(sel.anchorNode)) || (sel.focusNode && box.contains(sel.focusNode)))) return;
+    if (tickTimer.current) clearTimeout(tickTimer.current);
+    const toggle = select.onToggle;
+    tickTimer.current = setTimeout(() => {
+      tickTimer.current = null;
+      toggle();
+    }, DOUBLE_CLICK_MS);
+  };
+
   return (
     <>
     {dayLabel && (
@@ -143,14 +211,35 @@ export default function StoryBlock({ item, onEdit, viewerContainer, highlight, s
       component="section"
       aria-label={`Story ${item.draft.slug || item.draft.headline || item.id}`}
       data-story={item.id}
-      sx={{ flex: 1, minWidth: 0, flexShrink: 0, display: "flex", flexDirection: "column", borderRadius: "12px", backgroundColor: c.bubble, boxShadow: cardShadow, overflow: "hidden", "& > * + *": { borderTop: "1px solid", borderColor: c.line } }}
+      // Focus can be put here (after a merge), never reached with Tab
+      tabIndex={-1}
+      sx={{ "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: 2 },  flex: 1, minWidth: 0, flexShrink: 0, display: "flex", flexDirection: "column", borderRadius: "12px", backgroundColor: c.bubble, boxShadow: select?.checked ? (t) => `0 0 0 2px ${t.palette.primary.main}, ${cardShadow}` : cardShadow, overflow: "hidden", "& > * + *": { borderTop: "1px solid", borderColor: c.line } }}
     >
       {/* Slug and stage at the top, with the reason when the desk has to decide something */}
       <Box sx={{ px: 1.75, pt: 1.25, pb: 1 }}>
         <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}>
+          {select && (
+            <Checkbox
+              size="small"
+              checked={select.checked}
+              onChange={select.onToggle}
+              slotProps={{ input: { "aria-label": select.label } }}
+              sx={{ flexShrink: 0, p: 0.5, my: -0.5, ml: -0.75 }}
+            />
+          )}
           <Typography noWrap title={item.draft.slug || undefined} sx={{ fontFamily: MONO, fontWeight: 600, fontSize: "0.8125rem", color: item.draft.slug ? "text.primary" : c.meta, minWidth: 0 }}>
             {item.draft.slug || "No slug yet"}
           </Typography>
+          {mergedCount > 0 && (
+            <Chip
+              size="small"
+              variant="outlined"
+              icon={<Layers size={12} aria-hidden />}
+              label={`Merged from ${mergedCount + 1}`}
+              title={`${mergedCount + 1} stories from this sender joined into one`}
+              sx={{ flexShrink: 0, height: 20, fontSize: "0.6875rem", fontWeight: 600, borderColor: "divider", color: c.meta, "& .MuiChip-icon": { ml: 0.75, mr: -0.25, color: "inherit" } }}
+            />
+          )}
           <Typography component="span" sx={{ flexShrink: 0, ml: "auto", fontSize: "0.6875rem", fontWeight: 600, color: item.stage === "new" ? "#C2410C" : item.stage === "published" ? "success.main" : item.stage === "rejected" ? "error.main" : "text.primary" }}>
             {busy && <CircularProgress size={9} color="inherit" sx={{ mr: 0.5, verticalAlign: "-1px" }} />}
             {STATUS[item.stage]}
@@ -161,7 +250,12 @@ export default function StoryBlock({ item, onEdit, viewerContainer, highlight, s
 
       {/* The story's messages, with the found footage beside them on a wide screen */}
       <Box sx={sideBySide ? { display: "grid", gridTemplateColumns: { xs: "minmax(0, 1fr)", lg: "minmax(0, 1.15fr) minmax(0, 1fr)" }, alignItems: "stretch" } : undefined}>
-        <Box sx={{ py: 1, px: 0.5, display: "flex", flexDirection: "column", gap: 1, minWidth: 0, "& > article + article": { borderTop: "1px solid", borderColor: c.line, pt: 1 } }}>
+        {/* While selecting, a click on a message ticks the story too: a mouse shortcut beside the one tick above, so it
+            adds no tab stop (keyboard and screen readers use the tick) */}
+        <Box
+          onClick={select ? onMessagesClick : undefined}
+          sx={{ py: 1, px: 0.5, display: "flex", flexDirection: "column", gap: 1, minWidth: 0, cursor: select ? "pointer" : undefined, "& > article + article": { borderTop: "1px solid", borderColor: c.line, pt: 1 } }}
+        >
           <ThreadView item={item} onRetry={onRetry} viewerContainer={viewerContainer} highlight={highlight} flat />
         </Box>
         {sideBySide && item.footage && (
@@ -195,11 +289,14 @@ export default function StoryBlock({ item, onEdit, viewerContainer, highlight, s
         </Typography>
       )}
 
-      {/* The story's decision */}
-      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "flex-end", flexWrap: "wrap", gap: 0.75, px: 1.5, py: 1 }}>
-        <Button variant="outlined" size="small" onClick={() => onEdit(item.id)} startIcon={<Pencil size={13} />} sx={quiet}>
-          {canReview ? "Edit story" : "Story details"}
-        </Button>
+      {/* The story's decision. "Edit story" sits last, at the far right of the same row (owner, 8 Dec 2026); it is last
+          in the DOM too, so Tab reaches the buttons in the order they are seen */}
+      <Box role="group" aria-label="Story actions" sx={{ display: "flex", alignItems: "center", justifyContent: "flex-end", flexWrap: "wrap", gap: 0.75, px: 1.5, py: 1 }}>
+        {canUnmerge && (
+          <Button variant="outlined" size="small" onClick={() => setUnmerging(true)} disabled={acting} aria-haspopup="dialog" startIcon={<Split size={13} />} sx={quiet}>
+            Un-merge
+          </Button>
+        )}
         {canReview && decidable && (
           <>
             <Button variant="outlined" size="small" color="error" onClick={() => setRejecting(true)} startIcon={<X size={13} />} sx={{ ...small, backgroundColor: c.bubble }}>
@@ -220,6 +317,9 @@ export default function StoryBlock({ item, onEdit, viewerContainer, highlight, s
             Send update
           </Button>
         )}
+        <Button variant="outlined" size="small" onClick={() => onEdit(item.id)} startIcon={<Pencil size={13} />} sx={quiet}>
+          {canReview ? "Edit story" : "Story details"}
+        </Button>
       </Box>
 
       {rejecting && (
@@ -256,6 +356,27 @@ export default function StoryBlock({ item, onEdit, viewerContainer, highlight, s
         />
       )}
       {picking && <FtpPickerDialog item={item} onClose={() => setPicking(false)} />}
+      <Dialog open={unmerging} onClose={acting ? undefined : () => setUnmerging(false)} aria-labelledby={`unmerge-${item.id}`} aria-describedby={`unmerge-${item.id}-text`} maxWidth="xs" fullWidth>
+        <DialogTitle id={`unmerge-${item.id}`} sx={{ fontSize: "1rem", fontWeight: 600, pb: 1 }}>
+          Un-merge this story?
+        </DialogTitle>
+        <DialogContent>
+          <DialogContentText id={`unmerge-${item.id}-text`} sx={{ fontSize: "0.875rem", color: "text.primary" }}>
+            The {mergedCount + 1} stories go back to how they arrived, each with its own messages and files.
+          </DialogContentText>
+          <DialogContentText sx={{ mt: 1, fontSize: "0.875rem", color: "#C2410C", fontWeight: 500 }}>
+            Edits made after the merge are lost.
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button onClick={() => setUnmerging(false)} disabled={acting}>
+            Keep merged
+          </Button>
+          <Button variant="contained" onClick={onUnmerge} disabled={acting} startIcon={acting ? <CircularProgress size={13} color="inherit" /> : <Split size={13} />}>
+            Un-merge
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
     </Box>
     </>

@@ -1,14 +1,15 @@
 "use client";
 
 import React, { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityEntry, ApproveOutcome, DEFAULT_FILTERS, District, DistrictChoice, DistrictFlags, FeedEntry, FetchRun, FtpFolder, InboxFilters, IntakeItem, StoryDraft } from "@/types/desk";
+import { ActivityEntry, ApproveOutcome, DEFAULT_FILTERS, District, DistrictChoice, DistrictFlags, FeedEntry, FetchRun, FtpFolder, InboxFilters, IntakeItem, isMergedAway, mergeBlock, MergeOutcome, StoryDraft, ThreadMessage } from "@/types/desk";
+import { senderKey } from "@/components/inbox/senderGroups";
 import { matchesFilters } from "@/lib/ist";
 import { buildInitialState, DeskState, INCOMING, toIncomingItem } from "@/data/intakeData";
 import { buildSlug, dayOf, LOCATIONS, relocateSlug, slugError, uniqueSlug } from "@/lib/slug";
 import { Access, assignableRoles, canManageUser, Role, ROLE_META } from "@/lib/rbac";
 import { DeskUser, USERS } from "@/data/users";
 import { apiEnabled } from "@/lib/api";
-import { DeskContext, DeskContextValue, RefreshResult } from "./deskContext";
+import { DeskContext, DeskContextValue, NoticeTone, RefreshResult } from "./deskContext";
 import ApiDeskProvider from "./ApiDeskProvider";
 
 export { useDesk } from "./deskContext";
@@ -57,9 +58,13 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
   // Sample data has no kind, district or footage, so only the time filter does anything here
   const [filters, setFilterState] = useState<InboxFilters>(() => ({ ...DEFAULT_FILTERS, range: "today" }));
   const setFilters = useCallback((patch: Partial<InboxFilters>) => setFilterState((f) => ({ ...f, ...patch })), []);
-  const shownItems = useMemo(() => state.items.filter((i) => matchesFilters(i, filters)), [state.items, filters]);
+  // A story merged into another one is kept (Un-merge brings it back) but never shown on its own
+  const shownItems = useMemo(() => state.items.filter((i) => !isMergedAway(i) && matchesFilters(i, filters)), [state.items, filters]);
   // The signed-in user shows with the role they signed in as
   const [users, setUsers] = useState<DeskUser[]>(() => USERS.map((u) => (u.username === reviewer ? { ...u, role } : u)));
+  // The desk notice: on demo data only merge and un-merge results use it (as with the backend, review R6)
+  const [notice, setNotice] = useState<{ text: string; tone: NoticeTone; id: number } | null>(null);
+  const noticeCount = useRef(0);
   const queue = useRef({ whatsapp: INCOMING.filter((s) => s.source === "whatsapp"), outlook: INCOMING.filter((s) => s.source === "outlook") });
   const refreshes = useRef(0);
 
@@ -205,6 +210,8 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
 
   // The latest items for approve, so an approve right after "Use" sees the district just set
   const itemsNow = useRef(state.items);
+  /** Each merge target's stories as they were before the merge, for Un-merge */
+  const beforeMerge = useRef(new Map<string, IntakeItem[]>());
   useEffect(() => {
     itemsNow.current = state.items;
   }, [state.items]);
@@ -261,10 +268,78 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
   const reject = useCallback(
     (id: string, reason: string, note?: string) => {
       const why = note ? `${reason}: ${note}` : reason;
-      setState((s) => log(patchItem(s, id, (it) => ({ ...it, stage: "rejected", rejectReason: why, reviewedBy: reviewer })), `Rejected “${s.items.find((i) => i.id === id)?.draft.headline}”: ${why}`, "error"));
+      // As the backend does: rejecting a merge target un-merges it first, so the stories it held go back to review
+      const originals = beforeMerge.current.get(id);
+      beforeMerge.current.delete(id);
+      const back = new Map((originals ?? []).map((it) => [it.id, it]));
+      setState((s) =>
+        log(
+          patchItem({ ...s, items: s.items.map((it) => back.get(it.id) ?? it) }, id, (it) => ({ ...it, stage: "rejected", rejectReason: why, reviewedBy: reviewer })),
+          `Rejected “${s.items.find((i) => i.id === id)?.draft.headline}”: ${why}`,
+          "error"
+        )
+      );
     },
     [reviewer]
   );
+
+  // ─── Merge (module B), in memory as the backend does it ────────────────────
+
+  const report = useCallback((outcome: MergeOutcome): MergeOutcome => {
+    setNotice({ text: outcome.message, tone: outcome.ok ? "success" : "warning", id: ++noticeCount.current });
+    return outcome;
+  }, []);
+
+  const mergeOnce = useCallback(async (ids: string[]): Promise<MergeOutcome> => {
+    const unique = [...new Set(ids)];
+    const picked = unique.map((id) => itemsNow.current.find((i) => i.id === id)).filter((i): i is IntakeItem => !!i);
+    if (picked.length < 2) return { ok: false, message: "Tick at least two stories to merge." };
+    if (new Set(picked.map(senderKey)).size > 1) return { ok: false, message: "Only stories from the same sender can be merged." };
+    const blocked = picked.find((i) => mergeBlock(i));
+    if (blocked) return { ok: false, message: `“${blocked.draft.slug || blocked.draft.headline}” ${mergeBlock(blocked)}.` };
+
+    // The earliest story is kept; the others' messages and files move into it, texts joined in time order
+    const sorted = [...picked].sort((a, b) => new Date(a.receivedAt).getTime() - new Date(b.receivedAt).getTime());
+    const [target, ...rest] = sorted;
+    const messagesOf = (it: IntakeItem): ThreadMessage[] =>
+      it.messages?.length ? it.messages : [{ id: `${it.id}-msg`, source: it.source, senderContact: it.sender.contact, text: it.rawText, bodyText: it.rawText, receivedAt: it.receivedAt }];
+    const merged: IntakeItem = {
+      ...target,
+      messages: sorted.flatMap(messagesOf).sort((a, b) => new Date(a.receivedAt).getTime() - new Date(b.receivedAt).getTime()),
+      // A file without a message sits under its own story's first message, not the target's
+      attachments: sorted.flatMap((it) => it.attachments.map((a) => ({ ...a, messageId: a.messageId ?? messagesOf(it)[0].id }))),
+      rawText: sorted.map((it) => it.rawText).filter(Boolean).join("\n\n"),
+      draft: { ...target.draft, body: sorted.map((it) => it.draft.body).filter((b) => b.trim()).join("\n\n") },
+      unreadCount: sorted.reduce((n, it) => n + (it.unreadCount ?? 0), 0),
+      mergedFrom: [...(target.mergedFrom ?? []), ...rest.map((it) => it.id)],
+      mergedCount: (target.mergedFrom?.length ?? 0) + rest.length,
+      // Listed at its newest piece, as the backend's list_at
+      listAt: sorted.map((it) => it.listAt || it.receivedAt).reduce((m, t) => (new Date(t).getTime() > new Date(m).getTime() ? t : m)),
+    };
+    const prior = beforeMerge.current.get(target.id) ?? [target];
+    beforeMerge.current.set(target.id, [...prior, ...rest]);
+    const gone = new Set(rest.map((it) => it.id));
+    setState((s) =>
+      log(
+        { ...s, items: s.items.map((it) => (it.id === target.id ? merged : gone.has(it.id) ? { ...it, reviewState: "merged", mergedInto: target.id } : it)) },
+        `Merged ${picked.length} stories from ${target.sender.name} into ${target.draft.slug || "one story"}`
+      )
+    );
+    return { ok: true, message: `${picked.length} stories merged into one.`, targetId: target.id };
+  }, []);
+  const merge = useCallback((ids: string[]) => mergeOnce(ids).then(report), [mergeOnce, report]);
+
+  const unmergeOnce = useCallback(async (id: string): Promise<MergeOutcome> => {
+    const target = itemsNow.current.find((i) => i.id === id);
+    const originals = beforeMerge.current.get(id);
+    if (!target || !originals || !target.mergedFrom?.length) return { ok: false, message: "This story is not a merge." };
+    if (target.stage !== "new") return { ok: false, message: "Only a story still to review can be un-merged." };
+    beforeMerge.current.delete(id);
+    const back = new Map(originals.map((it) => [it.id, it]));
+    setState((s) => log({ ...s, items: s.items.map((it) => back.get(it.id) ?? it) }, `Un-merged ${target.draft.slug || "a story"} into ${originals.length} stories`));
+    return { ok: true, message: `Un-merged: ${originals.length} separate stories again.` };
+  }, []);
+  const unmerge = useCallback((id: string) => unmergeOnce(id).then(report), [unmergeOnce, report]);
 
   const reopen = useCallback((id: string) => {
     setState((s) => log(patchItem(s, id, (it) => ({ ...it, stage: "new", rejectReason: undefined })), `Moved “${s.items.find((i) => i.id === id)?.draft.headline}” back to review`));
@@ -328,8 +403,10 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
       users,
       reporters: [],
       live: false,
-      notice: null,
-      dismissNotice: () => {},
+      notice: notice?.text ?? null,
+      noticeTone: notice?.tone ?? "warning",
+      noticeId: notice?.id ?? 0,
+      dismissNotice: () => setNotice(null),
       setReporter: () => {},
       setTags: () => Promise.resolve({ error: "Story tags need the backend.", stale: false }),
       tagsUi: false,
@@ -342,6 +419,8 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
       applyAi,
       cycleAiHeadline,
       approve,
+      merge,
+      unmerge,
       districtFlags: DEMO_DISTRICT_FLAGS,
       setDistrict,
       districtChoices: () => Promise.resolve(DEMO_DISTRICTS),
@@ -362,7 +441,7 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
       markRead,
       markUnread,
     }),
-    [state, shownItems, filters, setFilters, reviewer, role, access, users, setUserRole, refresh, updateDraft, resetSlug, applyAi, cycleAiHeadline, approve, setDistrict, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, markRead, markUnread]
+    [state, shownItems, notice, filters, setFilters, reviewer, role, access, users, setUserRole, refresh, updateDraft, resetSlug, applyAi, cycleAiHeadline, approve, merge, unmerge, setDistrict, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, markRead, markUnread]
   );
 
   return <DeskContext.Provider value={value}>{children}</DeskContext.Provider>;

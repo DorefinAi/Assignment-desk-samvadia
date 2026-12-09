@@ -13,7 +13,7 @@ import { useDesk } from "@/providers/DeskProvider";
 import { useNow } from "@/hooks/useNow";
 import InboxFilterBar from "./InboxFilterBar";
 import DeskFilterRow from "@/components/common/DeskFilterRow";
-import { dayFilter, dayOfFilter, toIstLocal } from "@/lib/ist";
+import { dayFilter, dayOfFilter, RANGE_LABEL, toIstLocal } from "@/lib/ist";
 import { InboxTab, SourceFilter, TAB_MATCH } from "./InboxList";
 import { pillSx, useChatColors } from "./chatTheme";
 
@@ -75,15 +75,43 @@ function StatusTabs({ items, tab, onTab }: Pick<InboxToolbarProps, "items" | "ta
 
 const Divider = () => <Box aria-hidden sx={{ width: "1px", height: 24, flexShrink: 0, mx: 0.75, backgroundColor: "divider" }} />;
 
+/** The day shown (IST calendar, Today by default), a "Today" reset when another day is up, and the Filters popover.
+ *  Shared by the computer row and the phone stack, so both reach earlier days' open stories the same way. */
+function DayFilters() {
+  const { filters, setFilters } = useDesk();
+  const now = useNow(60000); // the date button says Today; refreshed each minute so it rolls over at midnight IST
+  const today = toIstLocal(now).slice(0, 10);
+  const day = dayOfFilter(filters, today);
+  // Anything but the rolling "today" counts, "All days" too (the default view is today)
+  const timeChanged = filters.range !== "today";
+  const activeFilters = (filters.kind !== "story" ? 1 : 0) + (timeChanged ? 1 : 0) + (filters.district ? 1 : 0);
+  // When the view isn't one whole day the date button says what it is, not "All days"
+  const otherLabel = filters.range === "any" ? "All days" : filters.range === "custom" ? "Custom range" : RANGE_LABEL[filters.range];
+  return (
+    <DeskFilterRow
+      day={day}
+      otherLabel={otherLabel}
+      today={today}
+      onDay={(d) => setFilters(d ? dayFilter(d, today) : { range: "any", customFrom: "", customTo: "" })}
+      activeFilters={activeFilters}
+      filters={
+        <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+          <InboxFilterBar stacked />
+          {(timeChanged || filters.district || filters.kind !== "story") && (
+            <Box component="button" onClick={() => setFilters({ range: "today", customFrom: "", customTo: "", district: null, kind: "story" })} sx={{ alignSelf: "flex-start", border: 0, background: "none", p: 0.5, fontFamily: "inherit", fontSize: "0.75rem", fontWeight: 600, color: "text.secondary", cursor: "pointer", textDecoration: "underline" }}>
+              Clear filters
+            </Box>
+          )}
+        </Box>
+      }
+    />
+  );
+}
+
 /** Computers: one row under the main nav, in place of the page's description line */
 export function InboxTopBar({ items, tab, onTab, source, onSource }: InboxToolbarProps) {
   const theme = useTheme();
   const roomy = useMediaQuery(theme.breakpoints.up("lg"), { noSsr: true });
-  const { filters, setFilters } = useDesk();
-  const now = useNow(60000); // the date button says Today; refreshed each minute so it rolls over at midnight
-  const today = toIstLocal(now).slice(0, 10);
-  const day = dayOfFilter(filters, today);
-  const activeFilters = (filters.kind !== "story" ? 1 : 0) + (filters.range !== "any" && !day ? 1 : 0) + (filters.district ? 1 : 0);
   return (
     <Box
       role="toolbar"
@@ -96,22 +124,7 @@ export function InboxTopBar({ items, tab, onTab, source, onSource }: InboxToolba
         <Divider />
         <StatusTabs items={items} tab={tab} onTab={onTab} />
       </Box>
-      <DeskFilterRow
-        day={day}
-        today={today}
-        onDay={(d) => setFilters(d ? dayFilter(d) : { range: "any", customFrom: "", customTo: "" })}
-        activeFilters={activeFilters}
-        filters={
-          <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-            <InboxFilterBar stacked />
-            {(day || filters.range !== "any" || filters.district || filters.kind !== "story") && (
-              <Box component="button" onClick={() => setFilters({ range: "today", customFrom: "", customTo: "", district: null, kind: "story" })} sx={{ alignSelf: "flex-start", border: 0, background: "none", p: 0.5, fontFamily: "inherit", fontSize: "0.75rem", fontWeight: 600, color: "text.secondary", cursor: "pointer", textDecoration: "underline" }}>
-                Clear filters
-              </Box>
-            )}
-          </Box>
-        }
-      />
+      <DayFilters />
     </Box>
   );
 }
@@ -159,7 +172,7 @@ export function InboxStackedFilters({ items, tab, onTab, source, onSource, query
           </>
         )}
       </Box>
-      <InboxFilterBar />
+      <DayFilters />
       <Box sx={{ overflowX: "auto", scrollbarWidth: "none" }}>
         <StatusTabs items={items} tab={tab} onTab={onTab} />
       </Box>

@@ -1,8 +1,8 @@
 "use client";
 
-// The list filters (in the intake bar, its "Filters" popover, or under the source pills on a phone): what kind of item, when it arrived (IST), and which district.
+// The list filters in the intake's "Filters" popover (computer and phone): what kind of item, when it arrived (IST), and which district.
 // The kind and district pills only appear when the backend supports them (kind_counts, GET /desk/districts).
-// Default is every time, so the list never looks empty just because the day changed.
+// Default is today in IST (owner, 8 Dec 2026): earlier days stay one pick away on the date button beside Filters.
 import React, { useState } from "react";
 import { Box, Button, ListItemIcon, Menu, MenuItem, Popover, TextField, Typography } from "@mui/material";
 import { Check, ChevronDown, Clock, MapPin } from "lucide-react";

@@ -60,9 +60,19 @@ export function istClock(iso: string): string {
   return new Date(iso).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false });
 }
 
-/** What the time filter pill says */
+/** "2026-12-02" -> "2nd Dec". Read as a calendar date in UTC, so the browser's own zone can't shift the day. */
+export function shortDay(day: string): string {
+  const d = new Date(`${day}T00:00:00Z`);
+  const n = d.getUTCDate();
+  const suffix = n % 10 === 1 && n !== 11 ? "st" : n % 10 === 2 && n !== 12 ? "nd" : n % 10 === 3 && n !== 13 ? "rd" : "th";
+  return `${n}${suffix} ${d.toLocaleDateString("en-IN", { month: "short", timeZone: "UTC" })}`;
+}
+
+/** What the time filter pill says; a whole single day reads "2nd Dec" */
 export function rangeLabel(filters: Pick<InboxFilters, "range" | "customFrom" | "customTo">): string {
   if (filters.range !== "custom") return RANGE_LABEL[filters.range];
+  const day = dayOfFilter(filters, "");
+  if (day) return shortDay(day);
   const { from, to } = rangeWindow(filters);
   if (from !== null && to !== null) return `${istStamp(from)} to ${istStamp(to)}`;
   if (from !== null) return `From ${istStamp(from)}`;
@@ -72,9 +82,10 @@ export function rangeLabel(filters: Pick<InboxFilters, "range" | "customFrom" | 
 
 /** Client-side copy of the list filters, for demo data and for a backend that ignores the new query parameters.
  *  A filter on a field the item doesn't carry (an older backend) lets the item through. */
-export function matchesFilters(item: { receivedAt: string; kind?: string; district?: { code: string } | null }, filters: InboxFilters, now = Date.now()): boolean {
+export function matchesFilters(item: { receivedAt: string; listAt?: string; kind?: string; district?: { code: string } | null }, filters: InboxFilters, now = Date.now()): boolean {
   const { from, to } = rangeWindow(filters, now);
-  const at = new Date(item.receivedAt).getTime();
+  // The list's time (list_at): a merge target counts at its newest story, as on the backend
+  const at = new Date(item.listAt || item.receivedAt).getTime();
   if (from !== null && at < from) return false;
   if (to !== null && at >= to) return false;
   if (item.kind && item.kind !== filters.kind) return false;
@@ -82,8 +93,11 @@ export function matchesFilters(item: { receivedAt: string; kind?: string; distri
   return true;
 }
 
-/** The filter for one whole IST day ("2026-12-02") */
-export function dayFilter(day: string): Pick<InboxFilters, "range" | "customFrom" | "customTo"> {
+/** The filter for one whole IST day ("2026-12-02"). Today is the rolling "today" preset, not a fixed range, so the
+ *  desk moves on to the new day at IST midnight instead of staying on yesterday. `to` is exclusive (received_at < to),
+ *  as on the backend, so the next midnight belongs to the next day. */
+export function dayFilter(day: string, today?: string): Pick<InboxFilters, "range" | "customFrom" | "customTo"> {
+  if (day === today) return { range: "today", customFrom: "", customTo: "" };
   const next = toIstLocal(fromIstLocal(`${day}T00:00`) + 86400000).slice(0, 10);
   return { range: "custom", customFrom: `${day}T00:00`, customTo: `${next}T00:00` };
 }

@@ -3,9 +3,9 @@
 // One sender's chat, WhatsApp style: every story from them (on one channel) in one scroll, oldest at the top,
 // opening at the newest. Each story carries its own decision row (StoryBlock). A search box above the messages
 // marks matches and steps through them. "Edit story" swaps the chat for that story's editor.
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Badge, Box, IconButton, Popover, Tooltip, Typography } from "@mui/material";
-import { ArrowLeft, MapPin, Sparkles, X } from "lucide-react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Badge, Box, Button, CircularProgress, IconButton, Popover, Tooltip, Typography } from "@mui/material";
+import { ArrowLeft, Layers, ListChecks, MapPin, Sparkles, X } from "lucide-react";
 import { useDesk } from "@/providers/DeskProvider";
 import { useCan } from "@/hooks/useCan";
 import { SOURCE_META } from "@/components/common/shared";
@@ -15,8 +15,14 @@ import ChatAvatar from "./ChatAvatar";
 import StoryEditor from "./StoryEditor";
 import StoryBlock from "./StoryBlock";
 import { SenderGroup } from "./senderGroups";
+import { StorySelect } from "./StoryBlock";
+import { IntakeItem, mergeBlock } from "@/types/desk";
+import { MERGE_MAX } from "@/lib/apiItems";
 import { dayLabel, plural } from "./threadModel";
 import { useChatColors } from "./chatTheme";
+
+/** How long the merge bar waits after the last tick before telling screen readers the count */
+const ANNOUNCE_AFTER_MS = 700;
 
 interface Props {
   group: SenderGroup;
@@ -38,6 +44,29 @@ export default function SenderConversation({ group, onBack, editingId, onEditing
   const query = highlight;
   const [renaming, setRenaming] = useState(false);
   const [aiAnchor, setAiAnchor] = useState<HTMLElement | null>(null);
+  // Merge (module B): the desk ticks whole stories of this sender and merges them into one. The selection belongs to
+  // this chat; opening another sender starts with none.
+  const [selection, setSelection] = useState<{ key: string; ids: string[] } | null>(null);
+  const [merging, setMerging] = useState(false);
+  // Merge results show as the desk notice (the provider sets it), so they outlast this chat (review R6)
+  const selectButton = useRef<HTMLButtonElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  /** After the merge bar closes or a merge ends, focus goes somewhere sensible instead of to the page (review R5):
+   *  what `find` gives, else the Select button, else the chat's heading (review F6). Two frames later, so the bar
+   *  is gone and the merged card is drawn; both frames are cancelled if the chat closes first. */
+  const frames = useRef<number[]>([]);
+  useEffect(() => () => frames.current.forEach(cancelAnimationFrame), []);
+  const focusLater = (find: () => HTMLElement | null | undefined) => {
+    const outer = requestAnimationFrame(() => {
+      const inner = requestAnimationFrame(() => {
+        frames.current = [];
+        const live = (el: HTMLElement | null | undefined) => (el?.isConnected ? el : null);
+        (live(find()) ?? live(selectButton.current) ?? live(heading.current))?.focus();
+      });
+      frames.current.push(inner);
+    });
+    frames.current.push(outer);
+  };
 
   const latest = group.latest;
   const stories = useMemo(() => [...group.items].reverse(), [group.items]);
@@ -55,6 +84,65 @@ export default function SenderConversation({ group, onBack, editingId, onEditing
   const editing = editingId ? (group.items.find((i) => i.id === editingId) ?? null) : null;
   const email = latest.source === "outlook";
   const contact = latest.sender.contact;
+
+  const selecting = !editing && selection?.key === group.key;
+  // Ticked stories still in this chat, in time order (a merged or vanished one drops out by itself)
+  const picked = useMemo(() => (selecting ? stories.filter((i) => selection.ids.includes(i.id)) : []), [selecting, selection, stories]);
+  const blocked = picked.map((i) => ({ item: i, why: mergeBlock(i) })).find((b) => b.why);
+  const tooMany = picked.length > MERGE_MAX;
+  const mergeHint = blocked
+    ? `“${blocked.item.draft.slug || blocked.item.draft.headline || "A story"}” ${blocked.why}. Untick it to merge the rest.`
+    : tooMany
+      ? `At most ${MERGE_MAX} stories can be merged at once. Untick ${picked.length - MERGE_MAX}.`
+      : picked.length < 2
+      ? "Tick the stories that belong together. A tick on any message selects its whole story."
+      : `The earliest story is kept; the texts join in time order and all files come along.`;
+  const canMerge = picked.length >= 2 && !tooMany && !blocked && !merging;
+  const tickedText = picked.length === 0 ? "No stories ticked" : `${plural(picked.length, "story", "stories")} ticked`;
+  // The live region's text follows the bar a moment after the last tick
+  const [announced, setAnnounced] = useState("");
+  const summary = selecting ? `${tickedText}. ${blocked || tooMany ? mergeHint : picked.length >= 2 ? `Merge ${picked.length} stories is ready.` : ""}`.trim() : "";
+  useEffect(() => {
+    const t = setTimeout(() => setAnnounced(summary), ANNOUNCE_AFTER_MS);
+    return () => clearTimeout(t);
+  }, [summary]);
+  // Selecting only helps with two or more stories, and only for people who decide stories
+  const canSelect = canReview && !editing && group.items.length >= 2;
+
+  const toggle = useCallback(
+    (id: string) =>
+      setSelection((s) => {
+        // A tick that lands after the selection closed (Done, Cancel, Edit story, a merge) changes nothing (review F2)
+        if (s?.key !== group.key) return s;
+        return { key: group.key, ids: s.ids.includes(id) ? s.ids.filter((x) => x !== id) : [...s.ids, id] };
+      }),
+    [group.key]
+  );
+  // One stable tick object per story, so its messages only redraw when that story's tick changes
+  const selects = useMemo(() => {
+    if (!selecting) return null;
+    const out = new Map<string, StorySelect>();
+    stories.forEach((i: IntakeItem) =>
+      out.set(i.id, { checked: selection.ids.includes(i.id), onToggle: () => toggle(i.id), label: `Select story ${i.draft.slug || i.draft.headline || ""} for merging`.replace(/\s+/g, " ") })
+    );
+    return out;
+  }, [selecting, selection, stories, toggle]);
+
+  const onMerge = async () => {
+    if (!canMerge) return;
+    setMerging(true);
+    try {
+      const res = await desk.merge(picked.map((i) => i.id));
+      if (res.ok) {
+        setSelection(null);
+        // The story the others went into; the Select button when it is not in this chat
+        const target = res.targetId;
+        focusLater(() => (target ? pane?.querySelector<HTMLElement>(`[data-story="${CSS.escape(target)}"]`) : null));
+      } else focusLater(() => selectButton.current);
+    } finally {
+      setMerging(false);
+    }
+  };
 
   // Open at the newest message, and follow new stories as they arrive
   useLayoutEffect(() => {
@@ -82,7 +170,7 @@ export default function SenderConversation({ group, onBack, editingId, onEditing
         )}
         <ChatAvatar item={latest} size={40} />
         <Box sx={{ minWidth: 0, flex: 1 }}>
-          <Typography component="h2" noWrap sx={{ fontSize: "0.9375rem", fontWeight: 600, lineHeight: 1.5 }}>
+          <Typography component="h2" ref={heading} tabIndex={-1} noWrap sx={{ "&:focus": { outline: "none" }, "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main" },  fontSize: "0.9375rem", fontWeight: 600, lineHeight: 1.5 }}>
             {editing ? "Story" : `${latest.sender.name}${!email && latest.sender.role ? ` · ${latest.sender.role}` : ""}`}
           </Typography>
           <Box sx={{ display: "flex", alignItems: "center", columnGap: 1.5, minWidth: 0, overflow: "hidden", lineHeight: 1.5 }}>
@@ -103,6 +191,22 @@ export default function SenderConversation({ group, onBack, editingId, onEditing
             )}
           </Box>
         </Box>
+        {canSelect && (
+          <Button
+            size="small"
+            variant={selecting ? "contained" : "outlined"}
+            ref={selectButton}
+            onClick={() => setSelection(selecting ? null : { key: group.key, ids: [] })}
+            // The text says what a click does (Select / Done); aria-expanded says whether the merge bar is open, read
+            // once together with it (review R5)
+            aria-expanded={selecting}
+            aria-controls={selecting ? "merge-bar" : undefined}
+            startIcon={<ListChecks size={14} aria-hidden />}
+            sx={{ flexShrink: 0, height: 30, fontSize: "0.75rem", ...(selecting ? {} : { borderColor: "divider", color: "text.primary", backgroundColor: c.bubble }) }}
+          >
+            {selecting ? "Done" : "Select"}
+          </Button>
+        )}
         {editing ? (
           <>
             {editing.ai.headlines.length > 0 && !editing.blind && (
@@ -162,8 +266,45 @@ export default function SenderConversation({ group, onBack, editingId, onEditing
           }}
         >
           {stories.map((item) => (
-            <StoryBlock key={item.id} item={item} onEdit={onEditing} viewerContainer={pane} highlight={query} dayLabel={firstOfDay.get(item.id)} showAvatar={firstOfDay.has(item.id)} />
+            <StoryBlock key={item.id} item={item} onEdit={onEditing} viewerContainer={pane} highlight={query} dayLabel={firstOfDay.get(item.id)} showAvatar={firstOfDay.has(item.id)} select={selects?.get(item.id) ?? null} />
           ))}
+        </Box>
+      )}
+
+      {/* The merge bar sits under the chat while the desk is selecting, so it never covers a message */}
+      {selecting && (
+        <Box
+          id="merge-bar"
+          role="region"
+          aria-label="Merge selected stories"
+          sx={{ flexShrink: 0, display: "flex", alignItems: "center", flexWrap: "wrap", columnGap: 1.5, rowGap: 0.75, px: 2, py: 1.25, backgroundColor: c.bar, borderTop: "1px solid", borderColor: c.line, boxShadow: "0 -1px 3px rgba(11, 20, 26, 0.08)" }}
+        >
+          <Box sx={{ flex: "1 1 220px", minWidth: 0 }}>
+            <Typography sx={{ fontSize: "0.875rem", fontWeight: 600, lineHeight: 1.4 }}>{tickedText}</Typography>
+            <Typography id="merge-hint" sx={{ fontSize: "0.75rem", lineHeight: 1.45, color: blocked || tooMany ? "#C2410C" : c.meta }}>
+              {mergeHint}
+            </Typography>
+          </Box>
+          {/* Screen readers hear only where the ticking ended, not every tick on the way (review D10) */}
+          <Box component="span" role="status" aria-live="polite" aria-atomic="true" sx={{ position: "absolute", width: "1px", height: "1px", overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap" }}>
+            {announced}
+          </Box>
+          <Box sx={{ display: "flex", gap: 0.75, ml: "auto" }}>
+            <Button size="small" onClick={() => { setSelection(null); focusLater(() => selectButton.current); }} disabled={merging} sx={{ height: 32, fontSize: "0.8125rem", color: "text.primary" }}>
+              Cancel
+            </Button>
+            <Button
+              size="small"
+              variant="contained"
+              onClick={onMerge}
+              disabled={!canMerge}
+              aria-describedby="merge-hint"
+              startIcon={merging ? <CircularProgress size={13} color="inherit" /> : <Layers size={14} aria-hidden />}
+              sx={{ height: 32, fontSize: "0.8125rem", whiteSpace: "nowrap" }}
+            >
+              {picked.length >= 2 ? `Merge ${picked.length} stories` : "Merge stories"}
+            </Button>
+          </Box>
         </Box>
       )}
 

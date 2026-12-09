@@ -3,9 +3,11 @@
 // What every desk screen reads and calls. Two providers fill it: the demo one (sample data, the default)
 // and the backend one (NEXT_PUBLIC_API_URL set). Screens never know which one they have.
 import { createContext, useContext } from "react";
-import { ActivityEntry, ApproveOutcome, District, DistrictChoice, DistrictFlags, EventChoice, FeedEntry, FetchRun, FootageSearch, FootageSearchQuery, FtpFolder, FtpListing, InboxFilters, IntakeItem, KindCounts, StoryDraft, TagChoices, TagEdit, TagName, TagSaveResult } from "@/types/desk";
+import { ActivityEntry, ApproveOutcome, District, DistrictChoice, DistrictFlags, EventChoice, FeedEntry, FetchRun, FootageSearch, FootageSearchQuery, FtpFolder, FtpListing, InboxFilters, IntakeItem, KindCounts, MergeOutcome, StoryDraft, TagChoices, TagEdit, TagName, TagSaveResult } from "@/types/desk";
 import { Access, Role } from "@/lib/rbac";
 import { DeskUser } from "@/data/users";
+
+export type NoticeTone = "warning" | "success";
 
 /** What one click on Refresh brought in */
 export interface RefreshResult {
@@ -40,6 +42,10 @@ export interface DeskContextValue {
   live: boolean;
   /** Last thing the backend refused or failed, in plain words; null when all is well */
   notice: string | null;
+  /** How the notice reads: a refusal or failure (warning), or a result the desk asked for (success, e.g. a merge) */
+  noticeTone: NoticeTone;
+  /** Goes up with every notice, the same text again included, so the notice shows (and times out) afresh */
+  noticeId: number;
   dismissNotice: () => void;
   setUserRole: (userId: string, role: Role) => void;
   refresh: () => RefreshResult;
@@ -51,6 +57,11 @@ export interface DeskContextValue {
   /** district: what the desk picked in the Approve district dialog. Resolves to "district_needed" when the backend
    *  wants a district first (the card then opens the dialog). */
   approve: (id: string, district?: DistrictChoice) => Promise<ApproveOutcome>;
+  /** Merge whole stories of one sender into one (the earliest is kept; the others' messages and files move to it).
+   *  Resolves with the message to show; a refusal (409) reloads what changed and says why. */
+  merge: (ids: string[]) => Promise<MergeOutcome>;
+  /** Put a merge target's stories back as they arrived; edits made after the merge are lost. Undecided targets only. */
+  unmerge: (id: string) => Promise<MergeOutcome>;
   /** The backend's district switches; null when it sends none (no suggestion line, no district step at Approve) */
   districtFlags: DistrictFlags | null;
   /** Set the story's district (code), or "no district" (null: the files go to Vartamaan_DND). Resolves to an error,

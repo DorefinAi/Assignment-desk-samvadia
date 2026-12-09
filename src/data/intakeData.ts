@@ -156,6 +156,31 @@ const SEEDS: [Seed, number][] = [
     },
     6,
   ],
+  // The bite he promised, arriving as a story of its own: the case the desk's Merge is for (module B)
+  [
+    {
+      id: "wa-101b",
+      unreadCount: 1,
+      source: "whatsapp",
+      chat: "1st India Reporters · Jodhpur",
+      sender: { name: "Mahendra Singh Rathore", contact: "+91 90000 00101", role: "Reporter" },
+      rawText: "निगम आयुक्त की बाइट: शहर के सभी नालों की सफाई का काम तेज किया गया है, जलभराव वाले इलाकों में रातभर टीमें तैनात रहेंगी।",
+      thread: [{ before: 0, text: "निगम आयुक्त की बाइट: शहर के सभी नालों की सफाई का काम तेज किया गया है, जलभराव वाले इलाकों में रातभर टीमें तैनात रहेंगी।" }],
+      attachments: [{ msg: 0, fileName: "VID-20261015-WA0024.mp4", kind: "video", sizeMb: 22.6, durationSec: 41, width: 1280, height: 720, thumbUrl: DEMO_STILL.night, previewUrl: DEMO_CLIP.rain }],
+      ai: {
+        headlines: ["जोधपुर जलभराव: निगम आयुक्त बोले, रातभर तैनात रहेंगी टीमें"],
+        summary: "Municipal commissioner's bite on the Jodhpur waterlogging: drain cleaning stepped up, teams on duty overnight.",
+        body: "जोधपुर में जलभराव पर निगम आयुक्त ने कहा कि शहर के सभी नालों की सफाई का काम तेज किया गया है और जलभराव वाले इलाकों में रातभर टीमें तैनात रहेंगी।",
+        category: "Weather",
+        locationCode: "JDH",
+        priority: "high",
+        keywords: ["RAIN", "COMMISSIONER", "BITE"],
+        confidence: 0.88,
+        flags: [],
+      },
+    },
+    2,
+  ],
   [
     {
       id: "ol-201",

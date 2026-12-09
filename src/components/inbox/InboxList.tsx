@@ -32,7 +32,8 @@ export function visibleItems(items: IntakeItem[], tab: InboxTab, source: SourceF
     .filter(TAB_MATCH[tab])
     .filter((i) => source === "all" || i.source === source)
     .filter((i) => !q || [i.draft.headline, i.rawText, i.sender.name, i.sender.contact, i.chat ?? "", i.subject ?? "", i.draft.slug].some((t) => t.toLowerCase().includes(q)))
-    .sort((a, b) => new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime());
+    // By the list's time: a merge target sits where its newest piece arrived (list_at)
+    .sort((a, b) => new Date(b.listAt || b.receivedAt).getTime() - new Date(a.listAt || a.receivedAt).getTime());
 }
 
 /** The list's rows: one per sender per channel, built from the visible stories, newest first */

@@ -134,6 +134,56 @@ export interface ApiItem {
   /** The suggested district and whether the desk already chose one; missing on an older backend */
   district_suggestion?: ApiDistrictSuggestion | null;
   district_decided?: boolean | null;
+  /** Merge (module B): the story this one was merged into, the stories merged into this one, and how many */
+  merged_into?: string | null;
+  merged_from?: string[] | null;
+  merged_count?: number | null;
+  /** The list's time for this story: received_at, or the newest merged story's when later. The list's filters, order,
+   *  before and next_before use it. Missing on an older backend. */
+  list_at?: string | null;
+}
+
+/** The list's time for a row: list_at, or received_at on an older backend */
+export const listTime = (r: Pick<ApiItem, "received_at" | "list_at">): string => r.list_at || r.received_at;
+
+/** Most stories one merge takes (the backend refuses more) */
+export const MERGE_MAX = 20;
+
+/** POST /desk/items/merge. item is the full story only for callers with page.inbox. */
+export interface ApiMergeReply {
+  item?: ApiItem | null;
+  /** The absorbed stories' ids */
+  merged: string[];
+}
+
+/** POST /desk/items/{id}/unmerge */
+export interface ApiUnmergeReply {
+  item: ApiItem;
+  restored: { id: string; review_state: ReviewState }[];
+  /** What to tell the desk, e.g. "Un-merged: every story is back as it was before the merge. ..." */
+  message?: string | null;
+}
+
+/** The backend's merge refusals (409 detail.code), in the desk's words when its own message is missing */
+const MERGE_REFUSALS: Record<string, string> = {
+  stale: "One of these stories changed meanwhile. They have been reloaded; check them and merge again.",
+  different_sender: "Only stories from the same sender can be merged.",
+  decided: "One of these stories is already approved or rejected.",
+  already_merged: "One of these stories is already part of another story.",
+  collecting: "One of these stories is still receiving messages. Wait a moment and try again.",
+  on_ftp: "One of these stories is already on the FTP.",
+  not_merged: "This story is not a merge any more. It has been reloaded.",
+  held: "One of these stories is on hold. Approve or reject it on its own.",
+  sent_back: "One of these stories was sent back to the reporter. Approve or reject it on its own.",
+  has_duplicates: "One of these stories has a possible duplicate waiting for the desk. Settle that first, then merge.",
+};
+
+/** A merge / un-merge 409: its code and the message to show */
+export function mergeRefusal(detail: unknown, fallback: string): { code: string | null; message: string } {
+  const d = detail && typeof detail === "object" ? (detail as { code?: unknown; message?: unknown }) : null;
+  const code = typeof d?.code === "string" ? d.code : null;
+  const message = typeof d?.message === "string" && d.message.trim() ? d.message : (code && MERGE_REFUSALS[code]) || fallback;
+  return { code, message };
 }
 
 export interface ApiDistrictSuggestion {
@@ -377,6 +427,8 @@ function toMessage(m: ApiMessage, item: ApiItem): ThreadMessage {
 function toStage(item: ApiItem): Stage {
   // A duplicate is a kind of reject; held and sent back are still the desk's to decide
   if (item.review_state === "rejected" || item.review_state === "duplicate") return "rejected";
+  // Merged into another story: never decidable on its own (the list hides it; this is the fallback)
+  if (item.review_state === "merged") return "rejected";
   if (item.review_state === "pending" || item.review_state === "held" || item.review_state === "sent_back") return "new";
   // Approved: in the feed once the files are on FTP
   return item.intake_state === "on_ftp" ? "published" : "filing";
@@ -397,6 +449,7 @@ export function toIntakeItem(item: ApiItem): IntakeItem {
     },
     subject: item.source === "outlook" ? (messages.find((m) => m.subject)?.subject ?? item.headline) : undefined,
     receivedAt: item.received_at,
+    listAt: listTime(item),
     rawText,
     attachments: (item.media ?? []).map(toAttachment),
     messages: item.messages ? item.messages.map((m) => toMessage(m, item)) : undefined,
@@ -434,6 +487,10 @@ export function toIntakeItem(item: ApiItem): IntakeItem {
     brainTags: toBrainTags(item.brain_tags),
     districtSuggestion: toDistrictSuggestion(item.district_suggestion),
     districtDecided: typeof item.district_decided === "boolean" ? item.district_decided : undefined,
+    intakeState: item.intake_state,
+    mergedInto: item.merged_into ?? null,
+    mergedFrom: Array.isArray(item.merged_from) ? item.merged_from : [],
+    mergedCount: typeof item.merged_count === "number" ? Math.max(0, item.merged_count) : Array.isArray(item.merged_from) ? item.merged_from.length : 0,
   };
 }
 
@@ -444,5 +501,10 @@ export function keepDetail(next: ApiItem, prev: ApiItem | undefined): ApiItem {
   return { ...next, body: next.body ?? prev.body, media: next.media ?? prev.media, messages: next.messages ?? prev.messages, desk_events: next.desk_events ?? prev.desk_events, brain_tags: next.brain_tags ?? prev.brain_tags,
     // null is an answer ("no suggestion"); only a reply that leaves the field out keeps the earlier one
     district_suggestion: next.district_suggestion !== undefined ? next.district_suggestion : prev.district_suggestion,
-    district_decided: next.district_decided ?? prev.district_decided };
+    district_decided: next.district_decided ?? prev.district_decided,
+    // [] is an answer (un-merged); only a reply that leaves the field out keeps the earlier list
+    merged_from: next.merged_from !== undefined ? next.merged_from : prev.merged_from,
+    merged_count: next.merged_count !== undefined ? next.merged_count : prev.merged_count,
+    // A single-story reply may leave list_at out: the list's time stays (review F5)
+    list_at: next.list_at ?? prev.list_at };
 }

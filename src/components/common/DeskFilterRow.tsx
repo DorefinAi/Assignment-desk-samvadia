@@ -6,14 +6,9 @@ import React, { useState } from "react";
 import { Box, Button, IconButton, InputAdornment, InputBase, Popover } from "@mui/material";
 import { Search, SlidersHorizontal, X } from "lucide-react";
 import DayPicker from "@/components/dashboard/DayPicker";
+import { shortDay } from "@/lib/ist";
 
-/** "2026-12-02" -> "2nd Dec" */
-export function shortDay(day: string) {
-  const d = new Date(`${day}T00:00:00`);
-  const n = d.getDate();
-  const suffix = n % 10 === 1 && n !== 11 ? "st" : n % 10 === 2 && n !== 12 ? "nd" : n % 10 === 3 && n !== 13 ? "rd" : "th";
-  return `${n}${suffix} ${d.toLocaleDateString("en-IN", { month: "short" })}`;
-}
+export { shortDay };
 
 interface DeskFilterRowProps {
   /** Leave out onQuery when the page puts its search elsewhere */
@@ -21,8 +16,10 @@ interface DeskFilterRowProps {
   onQuery?: (q: string) => void;
   placeholder?: string;
   searchLabel?: string;
-  /** yyyy-mm-dd, or null for every day */
+  /** yyyy-mm-dd, or null when the view is not one whole day */
   day: string | null;
+  /** The date button's text when day is null; "All days" unless the page says what it shows ("Last hour") */
+  otherLabel?: string;
   today: string;
   onDay: (day: string | null) => void;
   marked?: Set<string>;
@@ -31,7 +28,7 @@ interface DeskFilterRowProps {
   filters: React.ReactNode;
 }
 
-export default function DeskFilterRow({ query = "", onQuery, placeholder = "Search", searchLabel, day, today, onDay, marked, activeFilters, filters }: DeskFilterRowProps) {
+export default function DeskFilterRow({ query = "", onQuery, placeholder = "Search", searchLabel, day, otherLabel = "All days", today, onDay, marked, activeFilters, filters }: DeskFilterRowProps) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const isToday = day === today;
   return (
@@ -61,9 +58,9 @@ export default function DeskFilterRow({ query = "", onQuery, placeholder = "Sear
         sx={{ flex: "1 1 220px", minWidth: 120, maxWidth: 280, height: 40, pl: 1.5, pr: 1, borderRadius: "12px", border: "1px solid", borderColor: "divider", backgroundColor: "background.paper", fontSize: "0.875rem", "&.Mui-focused": { borderColor: "text.primary" }, "& input::-webkit-search-cancel-button": { display: "none" } }}
       />
       )}
-      <DayPicker value={day ?? today} max={today} marked={marked} onChange={(d) => onDay(d)} label={day ? shortDay(day) : "All days"} dot={isToday} />
+      <DayPicker value={day ?? today} max={today} marked={marked} onChange={(d) => onDay(d)} label={day ? shortDay(day) : otherLabel} dot={isToday} />
       {!isToday && (
-        <Button onClick={() => onDay(today)} sx={{ height: 40, px: 1.25, borderRadius: "12px", color: "text.primary", fontWeight: 700, flexShrink: 0 }}>
+        <Button onClick={() => onDay(today)} aria-label="Show today" sx={{ height: 40, px: 1.25, borderRadius: "12px", color: "text.primary", fontWeight: 700, flexShrink: 0 }}>
           Today
         </Button>
       )}

@@ -8,7 +8,24 @@ export type Source = "whatsapp" | "outlook" | "portal";
 export type Stage = "new" | "rejected" | "filing" | "filed" | "published";
 
 /** The backend's review_state (app/models.py REVIEW_STATES) */
-export type ReviewState = "pending" | "approved" | "rejected" | "held" | "sent_back" | "duplicate";
+export type ReviewState = "pending" | "approved" | "rejected" | "held" | "sent_back" | "duplicate" | "merged";
+
+/** A merged story lives on inside another one (its merge target); the desk never shows it as a card of its own */
+export const isMergedAway = (item: { reviewState?: ReviewState; mergedInto?: string | null }) => item.reviewState === "merged" || !!item.mergedInto;
+
+/** Why a story can't go into a merge, in the desk's words; null when it can. Mirrors the backend's 409 codes
+ *  (decided, collecting, on_ftp); the backend checks again and has the last word. */
+export function mergeBlock(item: Pick<IntakeItem, "stage" | "reviewState" | "intakeState" | "mergedInto">): string | null {
+  if (isMergedAway(item)) return "is already part of another story";
+  if (item.stage === "published" || item.intakeState === "on_ftp" || item.intakeState === "uploading") return "is already on the FTP";
+  if (item.stage !== "new") return "is already decided";
+  // Held and sent back are from before the desk had only Approve and Reject (owner, 2 Dec 2026): approve or reject
+  // them on their own (review D6; the backend would still take them)
+  if (item.reviewState === "held") return "is on hold; approve or reject it on its own";
+  if (item.reviewState === "sent_back") return "was sent back to the reporter; approve or reject it on its own";
+  if (item.intakeState === "collecting") return "is still receiving messages";
+  return null;
+}
 
 /** Waiting for the desk to decide: new or held. A sent-back story waits on the reporter, so badges leave it out
  *  (it still lists under "To review", so the desk can find it). */
@@ -112,6 +129,9 @@ export interface IntakeItem {
   /** Outlook subject line */
   subject?: string;
   receivedAt: string;
+  /** Where the story sits in the list and its time filters: received_at, or the newest story merged into it when that
+   *  is later (backend list_at). Missing on demo data and an older backend, which use receivedAt. */
+  listAt?: string;
   /** Every message's text joined, for search and the editor */
   rawText: string;
   attachments: Attachment[];
@@ -153,7 +173,19 @@ export interface IntakeItem {
   districtSuggestion?: DistrictSuggestion | null;
   /** The desk already chose a district, or chose "no district" (Vartamaan_DND); missing on an older backend */
   districtDecided?: boolean;
+  /** Backend only: intake_state (collecting, needs_desk, ready, uploading, on_ftp, ftp_failed); missing on demo data */
+  intakeState?: string;
+  /** Merge (module B): the story this one was merged into; null or missing when it stands on its own */
+  mergedInto?: string | null;
+  /** On a merge target: the stories merged into it (oldest first); empty or missing when none */
+  mergedFrom?: string[];
+  /** How many stories were merged into this one; 0 when none */
+  mergedCount?: number;
 }
+
+/** What a merge or un-merge did: the message (the provider also shows it as the desk notice), whether it went
+ *  through, and after a merge the story the others went into (the screen moves focus there) */
+export type MergeOutcome = { ok: true; message: string; targetId?: string } | { ok: false; message: string };
 
 /** Where a suggested district came from */
 export type DistrictSuggestionSource = "dateline" | "start_code" | "slug" | "text" | "sender_usual";
