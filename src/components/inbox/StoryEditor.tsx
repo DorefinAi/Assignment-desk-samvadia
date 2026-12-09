@@ -8,6 +8,7 @@ import { buildSlug, CATEGORIES, dayOf, filedName, folderPath, locationName, LOCA
 import { KIND_ICON, MONO, PRIORITY_LABEL } from "@/components/common/shared";
 import { ReporterOption } from "@/providers/deskContext";
 import FieldSparkle from "./FieldSparkle";
+import SlugChoices from "./SlugChoices";
 
 interface StoryEditorProps {
   item: IntakeItem;
@@ -195,6 +196,10 @@ export default function StoryEditor({ item, folder, onChange, onResetSlug, onRen
           </Button>
         )}
       </Box>
+
+      {!readOnly && !filed && item.reporterId && (
+        <SlugChoices key={`${item.id}:${item.reporterId}`} itemId={item.id} slug={draft.slug} onPick={(next) => onChange({ slug: next })} />
+      )}
 
       {canSeeFtp && <FtpPreview item={item} folder={folder} slug={slug} readOnly={readOnly} canRename={canRename} onRenameFolder={onRenameFolder} />}
     </Box>
