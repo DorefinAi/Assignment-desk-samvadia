@@ -172,6 +172,8 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
     setState((s) => patchItem(s, id, (it) => ({ ...it, draft: { ...it.draft, slug: buildSlug(it.draft.locationCode, it.ai.keywords), slugEdited: false } })));
   }, []);
 
+  const generateSlug = useCallback(() => undefined, []); // demo data: slugs are built from the demo story's keywords
+
   const applyAi = useCallback((id: string, part: "headline" | "body" | "all") => {
     setState((s) =>
       patchItem(s, id, (it) => {
@@ -416,6 +418,7 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
       refresh,
       updateDraft,
       resetSlug,
+      generateSlug,
       applyAi,
       cycleAiHeadline,
       approve,
@@ -441,7 +444,7 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
       markRead,
       markUnread,
     }),
-    [state, shownItems, notice, filters, setFilters, reviewer, role, access, users, setUserRole, refresh, updateDraft, resetSlug, applyAi, cycleAiHeadline, approve, merge, unmerge, setDistrict, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, markRead, markUnread]
+    [state, shownItems, notice, filters, setFilters, reviewer, role, access, users, setUserRole, refresh, updateDraft, resetSlug, generateSlug, applyAi, cycleAiHeadline, approve, merge, unmerge, setDistrict, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, markRead, markUnread]
   );
 
   return <DeskContext.Provider value={value}>{children}</DeskContext.Provider>;

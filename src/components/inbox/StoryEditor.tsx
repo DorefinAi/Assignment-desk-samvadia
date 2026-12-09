@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Box, Button, ButtonBase, MenuItem, TextField, Typography } from "@mui/material";
 import { ChevronDown, FolderPen, FolderTree, RotateCcw, Shuffle } from "lucide-react";
 import { FtpFolder, IntakeItem, Priority, StoryDraft } from "@/types/desk";
@@ -9,12 +9,15 @@ import { KIND_ICON, MONO, PRIORITY_LABEL } from "@/components/common/shared";
 import { ReporterOption } from "@/providers/deskContext";
 import FieldSparkle from "./FieldSparkle";
 import SlugChoices from "./SlugChoices";
+import SlugMagic from "./SlugMagic";
 
 interface StoryEditorProps {
   item: IntakeItem;
   folder?: FtpFolder;
   onChange: (patch: Partial<StoryDraft>) => void;
   onResetSlug: () => void;
+  /** Opening a story that has a reporter but no slug: build it (asked once per story) */
+  onGenerateSlug?: () => void;
   onRenameFolder: () => void;
   /** View only: every field is locked */
   readOnly?: boolean;
@@ -34,9 +37,17 @@ export const sectionTitleSx = { fontSize: "0.8125rem", fontWeight: 600, color: "
 // Room for the sparkle beside a dropdown's arrow
 const withSparkleSx = { "& .MuiInputAdornment-root": { mr: 2.5 } };
 
-export default function StoryEditor({ item, folder, onChange, onResetSlug, onRenameFolder, readOnly = false, canSeeFtp = false, canRename = false, onAnotherHeadline, reporters = [], onReporter }: StoryEditorProps) {
+export default function StoryEditor({ item, folder, onChange, onResetSlug, onGenerateSlug, onRenameFolder, readOnly = false, canSeeFtp = false, canRename = false, onAnotherHeadline, reporters = [], onReporter }: StoryEditorProps) {
   const { draft, ai } = item;
   const filed = !!folder;
+  // The slug is made when the story is opened: a story with a reporter and no slug asks for one, once
+  const asked = useRef<string | null>(null);
+  const wantsSlug = !readOnly && !filed && !!item.reporterId && !draft.slug && !draft.slugEdited;
+  useEffect(() => {
+    if (!wantsSlug || !onGenerateSlug || asked.current === item.id) return;
+    asked.current = item.id;
+    onGenerateSlug();
+  }, [wantsSlug, onGenerateSlug, item.id]);
   const slug = folder?.slug ?? draft.slug;
   const error = filed ? null : slugError(draft.slug, draft.locationCode);
 
@@ -190,6 +201,9 @@ export default function StoryEditor({ item, folder, onChange, onResetSlug, onRen
             ),
           }}
         />
+        {!readOnly && !filed && item.reporterId && (
+          <SlugMagic key={`${item.id}:${item.reporterId}`} itemId={item.id} slug={draft.slug} onPick={(next) => onChange({ slug: next })} />
+        )}
         {!readOnly && !filed && draft.slugEdited && (
           <Button variant="text" onClick={onResetSlug} startIcon={<RotateCcw size={14} />} sx={{ height: 40, color: "text.primary", flexShrink: 0 }}>
             Automatic

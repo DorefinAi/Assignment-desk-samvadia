@@ -518,6 +518,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
   );
 
   const resetSlug = useCallback((id: string) => void act(id, `/desk/items/${id}/slug/reset`), [act]);
+  const generateSlug = useCallback((id: string) => void act(id, `/desk/items/${id}/slug/generate`), [act]);
   /** Approve, with the district picked in the dialog when there was one. A 409 district_needed is not a failure: the
    *  card opens the district dialog with the backend's suggestion. */
   const approve = useCallback(
@@ -1012,6 +1013,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       refresh,
       updateDraft,
       resetSlug,
+      generateSlug,
       setReporter: (id, reporterId) => void setReporter(id, reporterId),
       setTags,
       tagChoices,
@@ -1043,7 +1045,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       browseFtp,
       searchFootage,
     }),
-    [shownItems, folders, feed, runs, reviewer, role, access, users, reporters, notice, setNotice, setUserRole, refresh, updateDraft, resetSlug, setReporter, setTags, tagChoices, eventChoices, tagsUi, approve, mergeStories, unmergeStory, districtFlags, setDistrict, districtChoices, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, filters, setFilters, kindCounts, storiesAllowed, districts, recheckFootage, setFootage, browseFtp, searchFootage, markRead, markUnread]
+    [shownItems, folders, feed, runs, reviewer, role, access, users, reporters, notice, setNotice, setUserRole, refresh, updateDraft, resetSlug, generateSlug, setReporter, setTags, tagChoices, eventChoices, tagsUi, approve, mergeStories, unmergeStory, districtFlags, setDistrict, districtChoices, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, filters, setFilters, kindCounts, storiesAllowed, districts, recheckFootage, setFootage, browseFtp, searchFootage, markRead, markUnread]
   );
 
   return <DeskContext.Provider value={value}>{children}</DeskContext.Provider>;

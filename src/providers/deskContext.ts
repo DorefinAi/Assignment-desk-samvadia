@@ -51,6 +51,8 @@ export interface DeskContextValue {
   refresh: () => RefreshResult;
   updateDraft: (id: string, patch: Partial<StoryDraft>) => void;
   resetSlug: (id: string) => void;
+  /** Build the slug of a story that has a reporter but no slug yet (rules + trained model); the editor asks once on open */
+  generateSlug: (id: string) => void;
   setReporter: (id: string, reporterId: string) => void;
   applyAi: (id: string, part: "headline" | "body" | "all") => void;
   cycleAiHeadline: (id: string) => void;

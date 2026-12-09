@@ -237,6 +237,7 @@ export default function SenderConversation({ group, onBack, editingId, onEditing
               canRename={canRename}
               onChange={(patch) => desk.updateDraft(editing.id, patch)}
               onResetSlug={() => desk.resetSlug(editing.id)}
+              onGenerateSlug={() => desk.generateSlug(editing.id)}
               onRenameFolder={() => setRenaming(true)}
               onAnotherHeadline={() => desk.cycleAiHeadline(editing.id)}
               reporters={desk.reporters}
