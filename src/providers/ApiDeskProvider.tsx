@@ -104,7 +104,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
   const [kindCounts, setKindCounts] = useState<KindCounts | null>(null);
   const [districts, setDistricts] = useState<District[]>([]);
   const filtersRef = useRef(filters);
-  /** The desk opens on Today; when that is empty it shows the last 7 days instead, once per page load (owner, 9 Dec 2026) */
+  /** The desk opens on Today; when that has no WhatsApp story it shows the last 7 days instead, once per page load (owner, 9 Dec 2026) */
   const widenedFromToday = useRef(false);
   /** The filters the last list load landed with: a reload with the same ones may keep stories across midnight */
   const lastFilters = useRef<InboxFilters | null>(null);
@@ -282,12 +282,14 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       res.items = res.items.concat(page);
     }
     if (seq !== loadSeq.current) return;
-    // Nothing came in today: the earlier stories stay on screen instead of an empty list (owner, 9 Dec 2026). Once per
-    // page load, so choosing Today again by hand stays on Today. The date button then says "Custom range".
-    if (current.range === "today" && !widenedFromToday.current && res.items.length === 0) {
+    // No WhatsApp story came in today (email may have): the earlier stories stay on screen instead of an empty WhatsApp
+    // tab (owner, 9 Dec 2026). Once per page load, so choosing Today again by hand stays on Today. The source tabs
+    // filter this list in the browser, so "today has stories" is not enough: it has to have WhatsApp ones.
+    // The date button then says "Custom range".
+    if (current.range === "today" && !widenedFromToday.current && !res.items.some((r) => r.source === "whatsapp")) {
       widenedFromToday.current = true;
       setFilterState((f) => (f.range === "today" ? { ...f, range: "custom", customFrom: toIstLocal(istDayStart(Date.now()) - 6 * 86400000), customTo: "" } : f));
-      setNotice("Nothing new today, so the last 7 days are shown. Press Today to go back.");
+      setNotice("No WhatsApp stories today, so the last 7 days are shown. Press Today to go back.");
       return;
     }
     const counts = toKindCounts(res.kind_counts);
