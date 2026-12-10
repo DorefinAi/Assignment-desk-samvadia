@@ -10,7 +10,7 @@ import React, { ReactNode, useCallback, useEffect, useMemo, useRef, useState } f
 import { ApproveOutcome, DEFAULT_FILTERS, District, DistrictChoice, DistrictFlags, FeedEntry, FetchRun, FootageSearch, FootageSearchQuery, FtpFolder, FtpListing, InboxFilters, IntakeItem, KindCounts, MergeOutcome, needsDecision, StoryDraft, TagChoices, TagEdit, TagName, TagSaveResult, EventChoice } from "@/types/desk";
 import { ACCESS_CHANGED, api, API_URL, ApiError, isForbidden } from "@/lib/api";
 import { ApiDistrict, ApiItem, ApiItemList, ApiMergeReply, ApiReporter, ApiUnmergeReply, districtNeeded, itemOf, keepDetail, listTime, MERGE_MAX, mergeRefusal, rejectBody, toDistrict, toDistrictFlags, toFootageSearch, toFtpListing, toIntakeItem, toKindCounts } from "@/lib/apiItems";
-import { istDayStart, matchesFilters, rangeWindow, toIstIso, toIstLocal } from "@/lib/ist";
+import { matchesFilters, rangeWindow, toIstIso } from "@/lib/ist";
 import { dayOf } from "@/lib/slug";
 import { Access, can, canLoadStories, isRole, Role } from "@/lib/rbac";
 import { DeskUser } from "@/data/users";
@@ -104,8 +104,6 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
   const [kindCounts, setKindCounts] = useState<KindCounts | null>(null);
   const [districts, setDistricts] = useState<District[]>([]);
   const filtersRef = useRef(filters);
-  /** The desk opens on Today; when that has no WhatsApp story it shows the last 7 days instead, once per page load (owner, 9 Dec 2026) */
-  const widenedFromToday = useRef(false);
   /** The filters the last list load landed with: a reload with the same ones may keep stories across midnight */
   const lastFilters = useRef<InboxFilters | null>(null);
   /** Only the newest list request may land, so a slow answer for an old filter can't overwrite a new one */
@@ -282,16 +280,8 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       res.items = res.items.concat(page);
     }
     if (seq !== loadSeq.current) return;
-    // No WhatsApp story came in today (email may have): the earlier stories stay on screen instead of an empty WhatsApp
-    // tab (owner, 9 Dec 2026). Once per page load, so choosing Today again by hand stays on Today. The source tabs
-    // filter this list in the browser, so "today has stories" is not enough: it has to have WhatsApp ones.
-    // The date button then says "Custom range".
-    if (current.range === "today" && !widenedFromToday.current && !res.items.some((r) => r.source === "whatsapp")) {
-      widenedFromToday.current = true;
-      setFilterState((f) => (f.range === "today" ? { ...f, range: "custom", customFrom: toIstLocal(istDayStart(Date.now()) - 6 * 86400000), customTo: "" } : f));
-      setNotice("No WhatsApp stories today, so the last 7 days are shown. Press Today to go back.");
-      return;
-    }
+    // Today means today (owner, 10 Dec 2026): when no WhatsApp story came in the list stays empty. The desk no longer
+    // widens to the last 7 days by itself; the date filters are the only way to see earlier days.
     const counts = toKindCounts(res.kind_counts);
     setKindCounts(counts);
     // An older backend ignores from/to; apply them here too so the time filter still works
@@ -349,7 +339,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     setRaw(rawRef.current);
     const before = new Map(itemsRef.current.map((i) => [i.id, i]));
     setItems(kept.map((r) => withLocalEdits(toIntakeItem(r), before.get(r.id), seq)));
-  }, [storiesAllowed, detailAllowed, checkCarried, setNotice]);
+  }, [storiesAllowed, detailAllowed, checkCarried]);
 
   /** Reporters for the picker, the fetch history and (admins) the user list. Each may fail on its own,
    *  and each is skipped when this person's pages wouldn't allow it. */
