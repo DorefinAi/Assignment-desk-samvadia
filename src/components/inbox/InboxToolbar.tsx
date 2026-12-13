@@ -27,7 +27,7 @@ export interface InboxToolbarProps {
   onQuery: (query: string) => void;
 }
 
-const SOURCES: SourceFilter[] = ["all", "whatsapp", "outlook"];
+const SOURCES: SourceFilter[] = ["all", "whatsapp", "outlook", "portal"];
 const TABS: { key: InboxTab; label: string }[] = [
   { key: "review", label: "To review" },
   { key: "approved", label: "Approved" },

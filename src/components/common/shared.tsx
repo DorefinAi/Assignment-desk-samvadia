@@ -19,7 +19,7 @@ const PortalIcon: React.FC<{ size?: number; color?: string }> = ({ size = 16, co
 export const SOURCE_META: Record<Source, { label: string; color: string; Icon: React.FC<{ size?: number; color?: string }> }> = {
   whatsapp: { label: "WhatsApp", color: "#1A9E4B", Icon: WhatsAppIcon },
   outlook: { label: "Outlook", color: "#0F6CBD", Icon: OutlookIcon },
-  portal: { label: "Reporter app", color: "#B4530A", Icon: PortalIcon },
+  portal: { label: "Reporter app", color: "#8B5CF6", Icon: PortalIcon },
 };
 
 /** Square tile with the source glyph, used at the start of list rows. */

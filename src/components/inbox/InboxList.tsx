@@ -84,6 +84,7 @@ interface RowProps {
 const Row = React.memo(function Row({ group, active, time, c, onSelect, onMenu }: RowProps) {
   const item = group.latest;
   const unread = group.unread;
+  const portalSource = item.source === "portal";
   /** When the menu last opened from the keyboard: the browser's own contextmenu event that follows is skipped */
   const keyOpenedAt = useRef(0);
   const atRow = (el: HTMLElement) => {
@@ -122,11 +123,18 @@ const Row = React.memo(function Row({ group, active, time, c, onSelect, onMenu }
         border: 0,
         borderBottom: "1px solid",
         borderColor: c.line,
-        backgroundColor: active ? c.listSelected : "transparent",
+        background: portalSource
+          ? active
+            ? "linear-gradient(100deg, rgba(139,92,246,.16), rgba(196,181,253,.06))"
+            : "linear-gradient(100deg, rgba(139,92,246,.09), rgba(196,181,253,.025))"
+          : active ? c.listSelected : "transparent",
+        boxShadow: portalSource ? "inset 3px 0 12px rgba(139,92,246,.22)" : "none",
         fontFamily: "inherit",
         color: "text.primary",
         cursor: "pointer",
-        "&:hover": { backgroundColor: active ? c.listSelected : c.listHover },
+        "&:hover": portalSource
+          ? { background: "linear-gradient(100deg, rgba(139,92,246,.18), rgba(196,181,253,.08))", boxShadow: "inset 3px 0 16px rgba(139,92,246,.3)" }
+          : { backgroundColor: active ? c.listSelected : c.listHover },
         "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: "-2px" },
       }}
     >
