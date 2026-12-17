@@ -12,6 +12,7 @@ import { DistrictSuggestion, IntakeItem } from "@/types/desk";
 import { slugError } from "@/lib/slug";
 import { MONO } from "@/components/common/shared";
 import ThreadView from "./ThreadView";
+import { incomingCount } from "./threadModel";
 
 const cardShadow = "0 1px 0.5px rgba(11, 20, 26, 0.13)";
 import RejectDialog from "./RejectDialog";
@@ -108,9 +109,10 @@ export default function StoryBlock({ item, onEdit, viewerContainer, highlight, s
   const canUnmerge = canReview && decidable && mergedCount > 0 && item.intakeState !== "on_ftp";
 
   // Showing the story marks it read for this user, and so does a new message arriving while it shows and the
-  // tab is visible. "Mark as unread" only changes the count, never what arrived, so its badge stays.
+  // tab is visible. "Mark as unread" only changes the count, never what arrived, so its badge stays. The
+  // newsroom's own replies are not something that arrived.
   const unread = item.unreadCount ?? 0;
-  const arrived = `${item.messages?.length ?? 0}|${item.attachments.length}|${item.receivedAt}`;
+  const arrived = `${incomingCount(item.messages)}|${item.attachments.length}|${item.receivedAt}`;
   const { markRead } = desk;
   const seen = useRef<{ arrived: string; unread: number } | null>(null);
   useEffect(() => {

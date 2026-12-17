@@ -37,6 +37,14 @@ export interface ChatColors {
   /** Yellow notice strip in the chat (rejected, sent to Octopus) */
   notice: string;
   noticeText: string;
+  /** The newsroom's own replies (sent from its WhatsApp Business phone): WhatsApp's sent bubble, on the right of the wall */
+  outBubble: string;
+  /** Name and time inside that bubble; 4.5:1 or better on outBubble */
+  outMeta: string;
+  /** Blue "read" ticks on a newsroom reply (3:1 or better on outBubble) */
+  tickRead: string;
+  /** "Not delivered" on a newsroom reply (4.5:1 or better on outBubble) */
+  failed: string;
 }
 
 // ─── Chat wallpaper ────────────────────────────────────────────────────────────
@@ -115,6 +123,10 @@ const LIGHT: ChatColors = {
   dateTagText: "#1f2a30",
   notice: "#fdf4c5",
   noticeText: "#3d3200",
+  outBubble: "#d9fdd3",
+  outMeta: "#54656f",
+  tickRead: "#027eb5",
+  failed: "#c5221f",
 };
 
 const DARK: ChatColors = {
@@ -137,6 +149,10 @@ const DARK: ChatColors = {
   dateTagText: "rgba(241, 241, 242, 0.92)",
   notice: "#20272b",
   noticeText: "#fad964",
+  outBubble: "#005c4b",
+  outMeta: "#c4cfcc",
+  tickRead: "#53bdeb",
+  failed: "#ffb4ab",
 };
 
 export function useChatColors(): ChatColors {

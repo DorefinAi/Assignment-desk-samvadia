@@ -72,7 +72,21 @@ export interface ThreadMessage {
   bodyText: string;
   subject?: string | null;
   receivedAt: string;
+  /** "out" = a reply the newsroom sent from its WhatsApp Business phone; missing means "in" */
+  direction?: "in" | "out";
+  /** When Samvadia took the message in (receivedAt is when the reporter sent it); null when unknown */
+  takenInAt?: string | null;
+  /** WhatsApp delivery state of a newsroom reply; null on the reporter's messages and when unknown */
+  deliveryStatus?: DeliveryStatus | null;
+  /** When that delivery state was reached */
+  deliveryStatusAt?: string | null;
 }
+
+export type DeliveryStatus = "sent" | "delivered" | "read" | "failed";
+export const DELIVERY_STATUSES: DeliveryStatus[] = ["sent", "delivered", "read", "failed"];
+
+/** A reply the newsroom sent: shown in the chat, never part of the story's text, counts or previews */
+export const isOutgoing = (m: Pick<ThreadMessage, "direction">) => m.direction === "out";
 
 /** Something the desk did to the story, shown between the messages at the time it happened */
 export interface DeskEvent {

@@ -1,6 +1,6 @@
 // The backend's item JSON (app/serialize.py item_out) and how it becomes the desk's IntakeItem.
 import { API_URL } from "./api";
-import { AiSuggestion, Attachment, AttachmentKind, DeskEvent, District, DownloadState, Footage, FOOTAGE_STATUSES, FootageFile, FootagePreviewState, FootageSearch, FootageStatus, FtpListing, IntakeItem, ITEM_KINDS, ItemKind, KindCounts, ParsedSlug, Priority, ReviewState, Source, Stage, ThreadMessage, BrainTags, TagSource, DistrictFlags, DistrictSuggestion, DistrictSuggestionSource } from "@/types/desk";
+import { AiSuggestion, Attachment, AttachmentKind, DELIVERY_STATUSES, DeliveryStatus, DeskEvent, District, DownloadState, Footage, FOOTAGE_STATUSES, FootageFile, FootagePreviewState, FootageSearch, FootageStatus, FtpListing, IntakeItem, ITEM_KINDS, ItemKind, KindCounts, ParsedSlug, Priority, ReviewState, Source, Stage, ThreadMessage, BrainTags, TagSource, DistrictFlags, DistrictSuggestion, DistrictSuggestionSource } from "@/types/desk";
 
 export interface ApiReporter {
   id: string;
@@ -90,6 +90,13 @@ export interface ApiMessage {
   sender_contact?: string | null;
   /** The text with quoted reply history stripped; missing on an older backend */
   body_text?: string | null;
+  /** "out" = sent by the newsroom from the WhatsApp Business app; missing (older backend) means "in" */
+  direction?: "in" | "out" | null;
+  /** When Samvadia took the message in; received_at stays the time the reporter sent it */
+  taken_in_at?: string | null;
+  /** Only on "out" messages */
+  delivery_status?: DeliveryStatus | null;
+  delivery_status_at?: string | null;
 }
 
 export interface ApiItem {
@@ -421,6 +428,11 @@ function toMessage(m: ApiMessage, item: ApiItem): ThreadMessage {
     bodyText: m.body_text?.trim() ? m.body_text : text,
     subject: m.subject,
     receivedAt: m.received_at,
+    direction: m.direction === "out" ? "out" : "in",
+    takenInAt: m.taken_in_at || null,
+    // An unknown value from a newer backend shows no ticks rather than wrong ones
+    deliveryStatus: m.delivery_status && DELIVERY_STATUSES.includes(m.delivery_status) ? m.delivery_status : null,
+    deliveryStatusAt: m.delivery_status_at || null,
   };
 }
 
@@ -435,7 +447,8 @@ function toStage(item: ApiItem): Stage {
 }
 
 export function toIntakeItem(item: ApiItem): IntakeItem {
-  const messages = item.messages ?? [];
+  // The reporter's messages only: the newsroom's own replies show in the chat but are never the story's text
+  const messages = (item.messages ?? []).filter((m) => m.direction !== "out");
   // The new part of each message; quoted history would repeat the earlier ones
   const rawText = messages.map((m) => m.body_text || m.text).filter(Boolean).join("\n\n") || item.body || "";
   const known = !!item.reporter;

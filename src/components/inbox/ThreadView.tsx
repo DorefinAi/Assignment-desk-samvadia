@@ -9,6 +9,7 @@ import { Box, ButtonBase, Typography } from "@mui/material";
 import { Mail } from "lucide-react";
 import RichText from "./RichText";
 import { Attachment, DeskEvent, IntakeItem } from "@/types/desk";
+import { Stamp, TimeLine, timeLineSx } from "./MessageTime";
 import { Album, FileRows } from "./MediaGrid";
 import MediaViewer, { ViewerEntry } from "./MediaViewer";
 import { ChatColors, useChatColors } from "./chatTheme";
@@ -37,15 +38,6 @@ const DeskEventLine = React.memo(function DeskEventLine({ event, c }: { event: D
     </Typography>
   );
 });
-
-/** WhatsApp's time stamp: floats to the end of the last line, or drops under it when the line is full */
-function Stamp({ at, c }: { at: string; c: ChatColors }) {
-  return (
-    <Typography component="time" dateTime={at} sx={{ float: "right", position: "relative", top: 7, ml: 1.5, mb: "-2px", fontSize: "0.6875rem", lineHeight: "15px", color: c.meta, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
-      {clockTime(at)}
-    </Typography>
-  );
-}
 
 /** Inside a story card the messages sit flat in the card instead of in their own bubbles */
 const Flat = React.createContext(false);
@@ -86,7 +78,7 @@ function TextBubble({ block, first, onRetry, highlight, c }: { block: TextBlock;
       {text !== "" && (
         <Typography component="div" sx={{ ...TEXT, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
           <RichText text={text} highlight={highlight} />
-          {stampInText && <Stamp at={message.receivedAt} c={c} />}
+          {stampInText && <Stamp message={message} at={message.receivedAt} c={c} />}
         </Typography>
       )}
       {quoted && (
@@ -105,8 +97,8 @@ function TextBubble({ block, first, onRetry, highlight, c }: { block: TextBlock;
       )}
       {!stampInText && (
         <Box sx={{ display: "flex", justifyContent: "flex-end", mt: 0.25, minWidth: 40 }}>
-          <Typography component="time" dateTime={message.receivedAt} sx={{ fontSize: "0.6875rem", lineHeight: "15px", color: c.meta, fontVariantNumeric: "tabular-nums" }}>
-            {clockTime(message.receivedAt)}
+          <Typography component="span" sx={timeLineSx(c)}>
+            <TimeLine message={message} at={message.receivedAt} c={c} />
           </Typography>
         </Box>
       )}
@@ -116,10 +108,13 @@ function TextBubble({ block, first, onRetry, highlight, c }: { block: TextBlock;
 
 function AlbumBubble({ block, first, onOpen, onRetry, highlight, c }: { block: AlbumBlock; first: boolean; onOpen: (file: Attachment) => void; onRetry?: (id: string) => void; highlight: string; c: ChatColors }) {
   const flat = useContext(Flat);
-  // No caption: the time sits on the photo, the way WhatsApp shows it
+  // On the photo's dark scrim the time is white
+  const onPhoto = useMemo(() => ({ ...c, meta: "#fff" }), [c]);
+  // No caption: the time sits on the photo, the way WhatsApp shows it. pointerEvents stays on only for the
+  // "Taken in" hover title; the tile under it still opens on a click anywhere else.
   const overlay = !block.caption && (
-    <Typography component="time" dateTime={block.at} sx={{ position: "absolute", right: 6, bottom: 6, px: 0.75, borderRadius: "8px", backgroundColor: "rgba(0, 0, 0, 0.45)", color: "#fff", fontSize: "0.6875rem", lineHeight: "18px", fontVariantNumeric: "tabular-nums", pointerEvents: "none" }}>
-      {clockTime(block.at)}
+    <Typography component="span" sx={{ ...timeLineSx(onPhoto), position: "absolute", right: 6, bottom: 6, px: 0.75, borderRadius: "8px", backgroundColor: "rgba(0, 0, 0, 0.45)", lineHeight: "18px", pointerEvents: "none", "& [title]": { pointerEvents: "auto" } }}>
+      <TimeLine message={block.message} at={block.at} c={onPhoto} />
     </Typography>
   );
   return (
@@ -133,7 +128,7 @@ function AlbumBubble({ block, first, onOpen, onRetry, highlight, c }: { block: A
       {block.caption && (
         <Typography component="div" sx={{ ...TEXT, maxWidth: 343, px: 0.75, pt: 0.5, pb: 0.25, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
           <RichText text={block.caption} highlight={highlight} />
-          <Stamp at={block.at} c={c} />
+          <Stamp message={block.message} at={block.at} c={c} />
         </Typography>
       )}
     </Box>

@@ -2,7 +2,7 @@
 // order, and groups of messages from one sender. Inside a group, back-to-back photos and videos (also
 // from media-only messages) merge into one album whose captions are joined. Pure functions, memoised by
 // ThreadView.
-import { Attachment, DeskEvent, IntakeItem, ThreadMessage } from "@/types/desk";
+import { Attachment, DeskEvent, IntakeItem, isOutgoing, ThreadMessage } from "@/types/desk";
 
 /** A text bubble: one message's words (and its file rows) */
 export interface TextBlock {
@@ -25,6 +25,8 @@ export interface AlbumBlock {
   caption: string;
   /** Time of the last message in the album */
   at: string;
+  /** That last message: its taken-in time and delivery ticks show with the album's time */
+  message: ThreadMessage;
 }
 
 export type Block = TextBlock | AlbumBlock;
@@ -71,18 +73,23 @@ export function dayLabel(iso: string, now = new Date()) {
 /** What a thread is built from: the parts of an item that change what the chat shows */
 export type ThreadSource = Pick<IntakeItem, "id" | "source" | "subject" | "rawText" | "receivedAt" | "messages" | "attachments" | "deskEvents"> & { senderContact: string };
 
-/** The item's messages, or one made from rawText for an older backend that sends none */
+/** The reporter's messages in the item, or one made from rawText for an older backend that sends none. The
+ *  newsroom's own replies are not part of the story card: they stand on the chat wall (buildTimeline). */
 export function threadMessages(item: ThreadSource): ThreadMessage[] {
-  if (item.messages && item.messages.length > 0) return [...item.messages].sort((a, b) => time(a.receivedAt) - time(b.receivedAt));
+  const incoming = (item.messages ?? []).filter((m) => !isOutgoing(m));
+  if (incoming.length > 0) return incoming.sort((a, b) => time(a.receivedAt) - time(b.receivedAt));
   return [{ id: `${item.id}-text`, source: item.source, senderContact: item.senderContact, text: item.rawText, bodyText: item.rawText, subject: item.subject ?? null, receivedAt: item.receivedAt }];
 }
 
 export function buildThread(item: ThreadSource): Thread {
   const messages = threadMessages(item);
   const ids = new Set(messages.map((m) => m.id));
+  // A file sent with a newsroom reply is not the reporter's: the reply's own text ("[Photo sent] ...") stands for it
+  const replies = new Set((item.messages ?? []).filter(isOutgoing).map((m) => m.id));
   // Media with no (or an unknown) message goes under the first message
   const byMessage = new Map<string, Attachment[]>();
   for (const a of item.attachments) {
+    if (a.messageId && replies.has(a.messageId)) continue;
     const key = a.messageId && ids.has(a.messageId) ? a.messageId : messages[0].id;
     const list = byMessage.get(key);
     if (list) list.push(a);
@@ -140,9 +147,9 @@ export function buildThread(item: ThreadSource): Thread {
       if (words || files.length || subjectChange || m.text.trim() !== words || tiles.length === 0) {
         group.blocks.push({ type: "text", key: m.id, message: m, files, subjectChange });
       }
-      if (tiles.length) addAlbum(group, { type: "album", key: `${m.id}-album`, tiles, files: [], caption: "", at: m.receivedAt }, email);
+      if (tiles.length) addAlbum(group, { type: "album", key: `${m.id}-album`, tiles, files: [], caption: "", at: m.receivedAt, message: m }, email);
     } else {
-      addAlbum(group, { type: "album", key: `${m.id}-album`, tiles, files, caption: words, at: m.receivedAt }, email);
+      addAlbum(group, { type: "album", key: `${m.id}-album`, tiles, files, caption: words, at: m.receivedAt, message: m }, email);
     }
   }
 
@@ -159,12 +166,60 @@ function addAlbum(group: MessageGroup, album: AlbumBlock, email: boolean) {
     last.files.push(...album.files);
     last.caption = [last.caption, album.caption].filter(Boolean).join(" · ");
     last.at = album.at;
+    last.message = album.message;
     return;
   }
   group.blocks.push(album);
 }
 
-/** Header counts: messages, photos, videos and other files */
+/** One row of a sender's chat wall: a story card, or the newsroom's replies sent in a row (one bubble each) */
+export type TimelineEntry =
+  | { type: "story"; key: string; item: IntakeItem; day: string | null }
+  | { type: "replies"; key: string; itemId: string; messages: ThreadMessage[]; day: string | null };
+
+/** A sender's stories (any order) with the newsroom's replies standing between them, in time order. A reply comes
+ *  after the card of the story it belongs to, and after any later story that began before it was sent. Replies in
+ *  a row (same day, under GROUP_GAP_MS apart, nothing between) share one entry. `day` is set on the first entry of
+ *  each day: "Today", "Yesterday" or a date. */
+export function buildTimeline(stories: IntakeItem[], now = new Date()): TimelineEntry[] {
+  type Row = { at: number; order: number; kind: 0 | 1; sent: number; item: IntakeItem; message?: ThreadMessage };
+  const sorted = [...stories].sort((a, b) => time(a.receivedAt) - time(b.receivedAt));
+  const rows: Row[] = [];
+  sorted.forEach((item, order) => {
+    const start = time(item.receivedAt);
+    rows.push({ at: start, order, kind: 0, sent: start, item });
+    for (const m of item.messages ?? []) {
+      if (!isOutgoing(m)) continue;
+      // Never above its own story's card, even if the clocks disagree
+      rows.push({ at: Math.max(time(m.receivedAt), start), order, kind: 1, sent: time(m.receivedAt), item, message: m });
+    }
+  });
+  // Same moment: the earlier story's rows first, a card before its own replies, replies in the order they were sent
+  rows.sort((a, b) => a.at - b.at || a.order - b.order || a.kind - b.kind || a.sent - b.sent);
+
+  const out: TimelineEntry[] = [];
+  let lastDay = "";
+  let lastAt = 0;
+  for (const row of rows) {
+    const day = new Date(row.at).toDateString();
+    const label = day !== lastDay ? dayLabel(new Date(row.at).toISOString(), now) : null;
+    const prev = out[out.length - 1];
+    if (row.message) {
+      if (prev?.type === "replies" && !label && row.at - lastAt <= GROUP_GAP_MS) prev.messages.push(row.message);
+      else out.push({ type: "replies", key: `reply-${row.message.id}`, itemId: row.item.id, messages: [row.message], day: label });
+    } else {
+      out.push({ type: "story", key: row.item.id, item: row.item, day: label });
+    }
+    lastDay = day;
+    lastAt = row.at;
+  }
+  return out;
+}
+
+/** How many messages the reporter sent; the newsroom's own replies are not counted */
+export const incomingCount = (messages: ThreadMessage[] | undefined) => (messages ?? []).filter((m) => !isOutgoing(m)).length;
+
+/** Header counts: the reporter's messages, photos, videos and other files */
 export function threadCounts(item: Pick<IntakeItem, "messages" | "attachments">) {
   let photos = 0;
   let videos = 0;
@@ -174,7 +229,7 @@ export function threadCounts(item: Pick<IntakeItem, "messages" | "attachments">)
     else if (a.kind === "video") videos++;
     else files++;
   }
-  return { messages: item.messages?.length ?? 0, photos, videos, files };
+  return { messages: incomingCount(item.messages), photos, videos, files };
 }
 
 /** "2:05", or "1:02:05" past an hour */
@@ -187,7 +242,19 @@ export function duration(sec: number | null | undefined) {
   return h ? `${h}:${String(m).padStart(2, "0")}:${r}` : `${m}:${r}`;
 }
 
-export const clockTime = (iso: string) => new Date(iso).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false });
+/** A reporter's message Samvadia took in this long after it was sent shows "Taken in HH:MM" (e.g. it waited
+ *  at the Cloudflare edge while the office PC was off) */
+export const TAKEN_IN_LATE_MS = 60_000;
+
+/** The taken-in time worth showing on a reporter's message, or null when there was no real delay */
+export function takenInLate(m: Pick<ThreadMessage, "direction" | "receivedAt" | "takenInAt">): string | null {
+  if (isOutgoing(m) || !m.takenInAt) return null;
+  const sent = Date.parse(m.receivedAt);
+  const taken = Date.parse(m.takenInAt);
+  return Number.isFinite(sent) && Number.isFinite(taken) && taken - sent > TAKEN_IN_LATE_MS ? m.takenInAt : null;
+}
+
+export const clockTime =(iso: string) => new Date(iso).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false });
 
 export const fileExt = (name: string) => name.split(".").pop()?.toUpperCase() ?? "";
 

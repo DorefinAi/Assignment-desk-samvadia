@@ -18,7 +18,8 @@ import { SenderGroup } from "./senderGroups";
 import { StorySelect } from "./StoryBlock";
 import { IntakeItem, mergeBlock } from "@/types/desk";
 import { MERGE_MAX } from "@/lib/apiItems";
-import { dayLabel, plural } from "./threadModel";
+import { buildTimeline, dayLabel, plural } from "./threadModel";
+import NewsroomReply from "./NewsroomReply";
 import { useChatColors } from "./chatTheme";
 
 /** How long the merge bar waits after the last tick before telling screen readers the count */
@@ -81,7 +82,9 @@ export default function SenderConversation({ group, onBack, editingId, onEditing
     }
     return out;
   }, [stories]);
-  const editing = editingId ? (group.items.find((i) => i.id === editingId) ?? null) : null;
+  // The wall: story cards with the newsroom's replies standing between them, in time order (date tags from here)
+  const timeline = useMemo(() => buildTimeline(stories), [stories]);
+  const editing = editingId ?(group.items.find((i) => i.id === editingId) ?? null) : null;
   const email = latest.source === "outlook";
   const contact = latest.sender.contact;
 
@@ -148,7 +151,7 @@ export default function SenderConversation({ group, onBack, editingId, onEditing
   useLayoutEffect(() => {
     const el = scroller.current;
     if (el && !editing) el.scrollTop = el.scrollHeight;
-  }, [group.key, stories.length, editing]);
+  }, [group.key, timeline.length, editing]);
 
   // Search: bring the first match into view
   useEffect(() => {
@@ -266,9 +269,20 @@ export default function SenderConversation({ group, onBack, editingId, onEditing
             backgroundAttachment: "scroll",
           }}
         >
-          {stories.map((item) => (
-            <StoryBlock key={item.id} item={item} onEdit={onEditing} viewerContainer={pane} highlight={query} dayLabel={firstOfDay.get(item.id)} showAvatar={firstOfDay.has(item.id)} select={selects?.get(item.id) ?? null} />
-          ))}
+          {timeline.map((entry) =>
+            entry.type === "story" ? (
+              <StoryBlock key={entry.key} item={entry.item} onEdit={onEditing} viewerContainer={pane} highlight={query} dayLabel={entry.day ?? undefined} showAvatar={firstOfDay.has(entry.item.id)} select={selects?.get(entry.item.id) ?? null} />
+            ) : (
+              <React.Fragment key={entry.key}>
+                {entry.day && (
+                  <Typography component="p" sx={{ alignSelf: "center", flexShrink: 0, m: 0, px: 1.25, py: 0.5, borderRadius: "7px", backgroundColor: c.dateTag, color: c.dateTagText, fontSize: "0.71875rem", fontWeight: 500, boxShadow: "0 1px 0.5px rgba(11, 20, 26, 0.13)" }}>
+                    {entry.day}
+                  </Typography>
+                )}
+                <NewsroomReply messages={entry.messages} highlight={query} />
+              </React.Fragment>
+            )
+          )}
         </Box>
       )}
 
