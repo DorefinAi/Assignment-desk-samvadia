@@ -426,3 +426,21 @@ export interface ActivityEntry {
   text: string;
   tone: "info" | "success" | "error";
 }
+
+/** New story (WhatsApp groups the API can't read): what the desk typed. Sent as POST /desk/items. */
+export interface NewStoryInput {
+  /** Made once per open dialog, so a double click never makes two stories */
+  clientId: string;
+  reporterId: string;
+  headline: string;
+  body: string;
+  districtCode: string | null;
+  category: string | null;
+  priority: Priority;
+  /** null: the backend builds it from the reporter, place and headline */
+  slug: string | null;
+  /** A footage folder picked on the newsroom drive */
+  footagePath: string | null;
+}
+
+export type CreateStoryResult = { ok: true; id: string } | { ok: false; error: string };

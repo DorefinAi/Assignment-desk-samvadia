@@ -1,6 +1,6 @@
 // The backend's item JSON (app/serialize.py item_out) and how it becomes the desk's IntakeItem.
 import { API_URL } from "./api";
-import { AiSuggestion, Attachment, AttachmentKind, DELIVERY_STATUSES, DeliveryStatus, DeskEvent, District, DownloadState, Footage, FOOTAGE_STATUSES, FootageFile, FootagePreviewState, FootageSearch, FootageStatus, FtpListing, IntakeItem, ITEM_KINDS, ItemKind, KindCounts, ParsedSlug, Priority, ReviewState, Source, Stage, ThreadMessage, BrainTags, TagSource, DistrictFlags, DistrictSuggestion, DistrictSuggestionSource } from "@/types/desk";
+import { AiSuggestion, Attachment, AttachmentKind, DELIVERY_STATUSES, DeliveryStatus, DeskEvent, District, DownloadState, Footage, FOOTAGE_STATUSES, FootageFile, FootagePreviewState, FootageSearch, FootageStatus, FtpListing, IntakeItem, ITEM_KINDS, ItemKind, KindCounts, ParsedSlug, Priority, ReviewState, Source, Stage, ThreadMessage, BrainTags, TagSource, DistrictFlags, DistrictSuggestion, DistrictSuggestionSource, NewStoryInput } from "@/types/desk";
 
 export interface ApiReporter {
   id: string;
@@ -520,4 +520,20 @@ export function keepDetail(next: ApiItem, prev: ApiItem | undefined): ApiItem {
     merged_count: next.merged_count !== undefined ? next.merged_count : prev.merged_count,
     // A single-story reply may leave list_at out: the list's time stays (review F5)
     list_at: next.list_at ?? prev.list_at };
+}
+
+/** POST /desk/items: the New story dialog's fields, as the backend names them */
+export function newStoryBody(s: NewStoryInput) {
+  const blank = (v: string | null) => (v && v.trim() ? v.trim() : null);
+  return {
+    client_id: s.clientId,
+    reporter_id: s.reporterId,
+    headline: s.headline.trim(),
+    body: s.body,
+    district_code: blank(s.districtCode),
+    category: blank(s.category),
+    priority: s.priority,
+    slug: blank(s.slug),
+    footage_path: blank(s.footagePath),
+  };
 }

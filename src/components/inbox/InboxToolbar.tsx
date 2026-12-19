@@ -3,6 +3,8 @@
 // The intake filters. On a computer they sit in one row in the grey bar under the main nav: sources,
 // the list filters, the review tabs, and a search field on the right. Under 1200px the list filters fold
 // into one "Filters" button so the row never wraps. On a phone they stack at the top of the list.
+// "+ New story" sits at the right, after the date and Filters, for people who can approve. The dialog itself lives in
+// NewStoryProvider on the inbox page, so it stays open when the window crosses the md breakpoint.
 // The state lives in the inbox page and DeskProvider; this only places it.
 import React, { useState } from "react";
 import { Box, IconButton, InputAdornment, InputBase, Tooltip, useMediaQuery, useTheme } from "@mui/material";
@@ -16,6 +18,7 @@ import DeskFilterRow from "@/components/common/DeskFilterRow";
 import { dayFilter, dayOfFilter, RANGE_LABEL, toIstLocal } from "@/lib/ist";
 import { InboxTab, SourceFilter, TAB_MATCH } from "./InboxList";
 import { pillSx, useChatColors } from "./chatTheme";
+import { NewStoryButton } from "./NewStoryDialog";
 
 export interface InboxToolbarProps {
   items: IntakeItem[];
@@ -125,6 +128,7 @@ export function InboxTopBar({ items, tab, onTab, source, onSource }: InboxToolba
         <StatusTabs items={items} tab={tab} onTab={onTab} />
       </Box>
       <DayFilters />
+      <NewStoryButton />
     </Box>
   );
 }
@@ -172,7 +176,12 @@ export function InboxStackedFilters({ items, tab, onTab, source, onSource, query
           </>
         )}
       </Box>
-      <DayFilters />
+      <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <DayFilters />
+        </Box>
+        <NewStoryButton compact />
+      </Box>
       <Box sx={{ overflowX: "auto", scrollbarWidth: "none" }}>
         <StatusTabs items={items} tab={tab} onTab={onTab} />
       </Box>

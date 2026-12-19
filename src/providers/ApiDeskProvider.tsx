@@ -7,9 +7,9 @@
 //   access:    each read is asked for only when this person's pages and permissions allow it, so a /reporters- or
 //              /access-only login never gets refusals for the story list
 import React, { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ApproveOutcome, DEFAULT_FILTERS, District, DistrictChoice, DistrictFlags, FeedEntry, FetchRun, FootageSearch, FootageSearchQuery, FtpFolder, FtpListing, InboxFilters, IntakeItem, KindCounts, MergeOutcome, needsDecision, StoryDraft, TagChoices, TagEdit, TagName, TagSaveResult, EventChoice } from "@/types/desk";
+import { ApproveOutcome, CreateStoryResult, DEFAULT_FILTERS, NewStoryInput, District, DistrictChoice, DistrictFlags, FeedEntry, FetchRun, FootageSearch, FootageSearchQuery, FtpFolder, FtpListing, InboxFilters, IntakeItem, KindCounts, MergeOutcome, needsDecision, StoryDraft, TagChoices, TagEdit, TagName, TagSaveResult, EventChoice } from "@/types/desk";
 import { ACCESS_CHANGED, api, API_URL, ApiError, isForbidden } from "@/lib/api";
-import { ApiDistrict, ApiItem, ApiItemList, ApiMergeReply, ApiReporter, ApiUnmergeReply, districtNeeded, itemOf, keepDetail, listTime, MERGE_MAX, mergeRefusal, rejectBody, toDistrict, toDistrictFlags, toFootageSearch, toFtpListing, toIntakeItem, toKindCounts } from "@/lib/apiItems";
+import { ApiDistrict, ApiItem, ApiItemList, ApiMergeReply, ApiReporter, ApiUnmergeReply, districtNeeded, itemOf, keepDetail, listTime, MERGE_MAX, mergeRefusal, newStoryBody, rejectBody, toDistrict, toDistrictFlags, toFootageSearch, toFtpListing, toIntakeItem, toKindCounts } from "@/lib/apiItems";
 import { matchesFilters, rangeWindow, toIstIso } from "@/lib/ist";
 import { dayOf } from "@/lib/slug";
 import { Access, can, canLoadStories, isRole, Role } from "@/lib/rbac";
@@ -956,6 +956,31 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     return toFootageSearch(raw);
   }, []);
 
+  /** GET /desk/footage/search: the same answer as a story's footage search, for a story not made yet */
+  const searchFootageNew = useCallback(async ({ q, days, district, fresh }: FootageSearchQuery): Promise<FootageSearch> => {
+    const params = new URLSearchParams({ q, days: String(days) });
+    if (district) params.set("district", district);
+    if (fresh) params.set("fresh", "true");
+    const raw = await api<Parameters<typeof toFootageSearch>[0]>(`/desk/footage/search?${params}`);
+    return toFootageSearch(raw);
+  }, []);
+
+  /** POST /desk/items (New story). The reply is the full story; it joins the list at once, so the inbox can open it. */
+  const createStory = useCallback(
+    async (input: NewStoryInput): Promise<CreateStoryResult> => {
+      try {
+        const item = itemOf(await api<ApiItem | { item: ApiItem }>("/desk/items", { method: "POST", body: newStoryBody(input) }));
+        merge(item);
+        return { ok: true, id: item.id };
+      } catch (err) {
+        return { ok: false, error: isForbidden(err) ? ACCESS_CHANGED : err instanceof Error ? err.message : "Could not create the story. Try again." };
+      }
+    },
+    [merge]
+  );
+
+  const announce = useCallback((text: string, tone: NoticeTone = "success") => setNotice(text, tone), [setNotice]);
+
   const refresh = useCallback(() => {
     api("/desk/refresh", { method: "POST" })
       .then(() => load())
@@ -1036,8 +1061,11 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       setFootage,
       browseFtp,
       searchFootage,
+      searchFootageNew,
+      createStory,
+      announce,
     }),
-    [shownItems, folders, feed, runs, reviewer, role, access, users, reporters, notice, setNotice, setUserRole, refresh, updateDraft, resetSlug, generateSlug, setReporter, setTags, tagChoices, eventChoices, tagsUi, approve, mergeStories, unmergeStory, districtFlags, setDistrict, districtChoices, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, filters, setFilters, kindCounts, storiesAllowed, districts, recheckFootage, setFootage, browseFtp, searchFootage, markRead, markUnread]
+    [shownItems, folders, feed, runs, reviewer, role, access, users, reporters, notice, setNotice, setUserRole, refresh, updateDraft, resetSlug, generateSlug, setReporter, setTags, tagChoices, eventChoices, tagsUi, approve, mergeStories, unmergeStory, districtFlags, setDistrict, districtChoices, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, filters, setFilters, kindCounts, storiesAllowed, districts, recheckFootage, setFootage, browseFtp, searchFootage, searchFootageNew, createStory, announce, markRead, markUnread]
   );
 
   return <DeskContext.Provider value={value}>{children}</DeskContext.Provider>;

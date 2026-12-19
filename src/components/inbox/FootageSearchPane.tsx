@@ -1,11 +1,12 @@
 "use client";
 
-// Search one district's folders around the story's dates (GET /desk/items/{id}/footage/search). Read-only.
-// With the box empty the backend lists every name in those folders, the ones closest to the slug first.
+// Search one district's folders around the story's dates (GET /desk/items/{id}/footage/search), or around today for a
+// story not made yet (GET /desk/footage/search, New story). Read-only. With the box empty the backend lists every name
+// in those folders, the ones closest to the slug first.
 import React, { useEffect, useState } from "react";
 import { Box, Button, ButtonBase, CircularProgress, MenuItem, TextField, Typography } from "@mui/material";
 import { File, Folder, Search } from "lucide-react";
-import { FootageHit, FootageSearch, IntakeItem } from "@/types/desk";
+import { FootageHit, FootageSearch, FootageSearchQuery } from "@/types/desk";
 import { useDesk } from "@/providers/DeskProvider";
 import { istStamp } from "@/lib/ist";
 import { MONO } from "@/components/common/shared";
@@ -15,7 +16,11 @@ const TYPING_PAUSE_MS = 500;
 const DAY_CHOICES = [1, 3, 7];
 
 interface FootageSearchPaneProps {
-  item: IntakeItem;
+  /** Which story the search is for (its id, or "new"): a new one starts a fresh search */
+  searchKey: string;
+  /** The story's district code, chosen at the start when it has an FTP folder; "" for none */
+  ownDistrict: string;
+  search: (query: FootageSearchQuery) => Promise<FootageSearch>;
   saving: boolean;
   /** Save this folder or file as the story's footage */
   onUse: (path: string) => void;
@@ -25,10 +30,10 @@ interface FootageSearchPaneProps {
 
 type Result = { key: string; found?: FootageSearch; error?: string };
 
-export default function FootageSearchPane({ item, saving, onUse, onOpen }: FootageSearchPaneProps) {
-  const { searchFootage, districts } = useDesk();
+export default function FootageSearchPane({ searchKey, ownDistrict, search: runSearch, saving, onUse, onOpen }: FootageSearchPaneProps) {
+  const { districts } = useDesk();
   const searchable = districts.filter((d) => d.ftpFolder);
-  const own = item.district?.code ?? "";
+  const own = ownDistrict;
   const [text, setText] = useState("");
   const [q, setQ] = useState("");
   const [days, setDays] = useState(DAY_CHOICES[0]);
@@ -46,21 +51,21 @@ export default function FootageSearchPane({ item, saving, onUse, onOpen }: Foota
     return () => clearTimeout(t);
   }, [text]);
 
-  const search = JSON.stringify([item.id, q, days, district]);
+  const search = JSON.stringify([searchKey, q, days, district]);
   const fresh = retry.of === search;
   const key = `${search}#${retry.n}`;
 
   useEffect(() => {
     if (!district) return;
     let live = true;
-    searchFootage(item.id, { q, days, district, fresh }).then(
+    runSearch({ q, days, district, fresh }).then(
       (found) => live && setResult({ key, found }),
       (err: unknown) => live && setResult({ key, error: err instanceof Error ? err.message : "Could not search the FTP." })
     );
     return () => {
       live = false;
     };
-  }, [searchFootage, item.id, q, days, district, fresh, key]);
+  }, [runSearch, q, days, district, fresh, key]);
 
   const loading = !!district && result?.key !== key;
   const hits = result?.found?.results ?? [];

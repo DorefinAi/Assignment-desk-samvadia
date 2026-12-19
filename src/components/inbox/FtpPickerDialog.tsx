@@ -2,10 +2,11 @@
 
 // Pick a story's footage by hand: search the district's folders (FootageSearchPane) or browse the FTP read-only
 // (GET /desk/ftp/browse), then save the folder or file with PUT /desk/items/{id}/footage. Nothing on the FTP changes; only the story remembers the folder.
-import React, { useEffect, useState } from "react";
+// FootagePickerDialog is the same picker without a story, for New story: the caller says what "use" does.
+import React, { useCallback, useEffect, useState } from "react";
 import { Box, Button, ButtonBase, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Typography } from "@mui/material";
 import { ChevronRight, CornerLeftUp, File, Folder } from "lucide-react";
-import { FtpListing, IntakeItem } from "@/types/desk";
+import { FootageSearch, FootageSearchQuery, FtpListing, IntakeItem } from "@/types/desk";
 import { useDesk } from "@/providers/DeskProvider";
 import { istStamp } from "@/lib/ist";
 import { MONO } from "@/components/common/shared";
@@ -17,12 +18,46 @@ const join = (path: string, name: string) => `${path.replace(/\/+$/, "")}/${name
 
 type Result = { path: string; listing?: FtpListing; error?: string };
 
+/** A story's Pick folder: saves the choice on the story */
 export default function FtpPickerDialog({ item, onClose }: { item: IntakeItem; onClose: () => void }) {
-  const { browseFtp, setFootage, districts } = useDesk();
-  const current = item.footage?.path ?? null;
-  const districtFolder = districts.find((d) => d.code === item.district?.code)?.ftpFolder ?? null;
-  // The saved footage may be a single file (picked from search): browse from the folder that holds it
+  const { setFootage, searchFootage } = useDesk();
   const files = item.footage?.files ?? [];
+  const search = useCallback((query: FootageSearchQuery) => searchFootage(item.id, query), [searchFootage, item.id]);
+  return (
+    <FootagePickerDialog
+      searchKey={item.id}
+      ownDistrict={item.district?.code ?? ""}
+      current={item.footage?.path ?? null}
+      currentFile={files.length === 1 ? files[0].name : null}
+      search={search}
+      onSave={(path) => setFootage(item.id, path)}
+      onClose={onClose}
+    />
+  );
+}
+
+interface FootagePickerDialogProps {
+  /** Which story it is for (its id, or "new") */
+  searchKey: string;
+  /** The story's district code, or "" */
+  ownDistrict: string;
+  /** The folder or file chosen now; null for none */
+  current: string | null;
+  /** When the footage is one file, its name (the browse view then opens on the folder that holds it) */
+  currentFile?: string | null;
+  search: (query: FootageSearchQuery) => Promise<FootageSearch>;
+  /** Use this path (null: clear). Resolves to an error to show, or null when done; the dialog then closes. */
+  onSave: (path: string | null) => Promise<string | null>;
+  onClose: () => void;
+  /** Under the title */
+  intro?: string;
+}
+
+export function FootagePickerDialog({ searchKey, ownDistrict, current, currentFile = null, search, onSave, onClose, intro = "Find the folder or file that holds this story\u2019s footage, then use it. The FTP is only read, never changed." }: FootagePickerDialogProps) {
+  const { browseFtp, districts } = useDesk();
+  const districtFolder = districts.find((d) => d.code === ownDistrict)?.ftpFolder ?? null;
+  // The saved footage may be a single file (picked from search): browse from the folder that holds it
+  const files = currentFile ? [{ name: currentFile }] : [];
   const isFile = !!current && files.length === 1 && current.endsWith(`/${files[0].name}`);
   const [path, setPath] = useState((isFile ? parentOf(current) : current) ?? districtFolder ?? "/");
   // Until the desk moves, that folder is only where the file sits: one click must not swap the file for all of it
@@ -63,7 +98,7 @@ export default function FtpPickerDialog({ item, onClose }: { item: IntakeItem; o
   const save = async (next: string | null) => {
     setSaving(true);
     setSaveError(null);
-    const error = await setFootage(item.id, next);
+    const error = await onSave(next);
     setSaving(false);
     if (error) setSaveError(error);
     else onClose();
@@ -75,9 +110,7 @@ export default function FtpPickerDialog({ item, onClose }: { item: IntakeItem; o
     <Dialog open onClose={onClose} fullWidth maxWidth="sm" slotProps={{ paper: { sx: { borderRadius: "16px" } } }}>
       <DialogTitle sx={{ fontSize: "1rem", fontWeight: 700, pb: 0.5 }}>Pick the footage</DialogTitle>
       <DialogContent>
-        <Typography sx={{ fontSize: "0.8125rem", color: "text.secondary", mb: 1.5 }}>
-          Find the folder or file that holds this story&apos;s footage, then use it. The FTP is only read, never changed.
-        </Typography>
+        <Typography sx={{ fontSize: "0.8125rem", color: "text.secondary", mb: 1.5 }}>{intro}</Typography>
 
         <Box role="group" aria-label="How to find the footage" sx={{ display: "flex", gap: 0.75, mb: 1.5 }}>
           {(["search", "browse"] as const).map((m) => (
@@ -90,7 +123,7 @@ export default function FtpPickerDialog({ item, onClose }: { item: IntakeItem; o
         {/* Kept mounted while browsing: back on Search, the words and results are still there and the FTP is not asked again */}
         {searchOpened && (
           <Box hidden={mode !== "search"}>
-            <FootageSearchPane item={item} saving={saving} onUse={(next) => save(next)} onOpen={(next) => { go(next); setMode("browse"); }} />
+            <FootageSearchPane searchKey={searchKey} ownDistrict={ownDistrict} search={search} saving={saving} onUse={(next) => save(next)} onOpen={(next) => { go(next); setMode("browse"); }} />
           </Box>
         )}
         {mode === "browse" && (

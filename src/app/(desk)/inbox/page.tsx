@@ -9,6 +9,7 @@ import SenderConversation from "@/components/inbox/SenderConversation";
 import { groupBySender, senderKey } from "@/components/inbox/senderGroups";
 import PaneDivider from "@/components/inbox/PaneDivider";
 import { InboxStackedFilters, InboxTopBar, ListSearch } from "@/components/inbox/InboxToolbar";
+import { NewStoryProvider } from "@/components/inbox/NewStoryDialog";
 
 const param = (name: string) => (typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get(name));
 /** ?item=<id> deep link from the overview */
@@ -92,6 +93,13 @@ export default function InboxPage() {
     setShowDetail(true);
   };
 
+  // New story: open the story just made, as a ?item= link does (it is in the list already)
+  const openCreated = (id: string) => {
+    setLinked(id);
+    setEditingId(null);
+    setShowDetail(true);
+  };
+
   // One row of filters above both panes on a computer; stacked on top of the list on a phone
   const filterProps = { items, tab, onTab: setTab, source, onSource: setSource, query, onQuery: setQuery };
   const list = <InboxList items={items} tab={tab} source={source} query={query} selectedKey={selectedKey} onSelect={select} header={twoPane ? <ListSearch query={query} onQuery={setQuery} /> : <InboxStackedFilters {...filterProps} />} />;
@@ -104,8 +112,10 @@ export default function InboxPage() {
   );
 
   return (
-    // overflow hidden: the list's and chat's own scrollers do the scrolling. Without it the hidden screen-reader labels
-    // (unread counts) stretched the desk area below the screen, and a scroll showed an empty grey page (3 Dec 2026)
+    // The New story dialog sits here, above both toolbars: crossing the md breakpoint swaps the toolbar, never the dialog
+    <NewStoryProvider onCreated={openCreated}>
+    {/* overflow hidden: the list's and chat's own scrollers do the scrolling. Without it the hidden screen-reader labels
+        (unread counts) stretched the desk area below the screen, and a scroll showed an empty grey page (3 Dec 2026) */}
     <Box sx={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", minHeight: 0, overflow: "hidden" }}>
       {twoPane && <InboxTopBar {...filterProps} />}
       {twoPane ? (
@@ -118,5 +128,6 @@ export default function InboxPage() {
         <Box sx={{ flex: 1, minHeight: 0, backgroundColor: showDetail && selected ? "background.default" : "background.paper" }}>{showDetail && selected ? detail : list}</Box>
       )}
     </Box>
+    </NewStoryProvider>
   );
 }

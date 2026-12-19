@@ -107,6 +107,8 @@ export default function StoryBlock({ item, onEdit, viewerContainer, highlight, s
   // Merge (module B): this story holds others; they can be split again until it is decided and in the feed
   const mergedCount = item.mergedCount ?? item.mergedFrom?.length ?? 0;
   const canUnmerge = canReview && decidable && mergedCount > 0 && item.intakeState !== "on_ftp";
+  // Photos or videos with no words: the tick is the only thing to aim at, so it is drawn bigger while selecting
+  const mediaOnly = item.attachments.length > 0 && !(item.messages ?? []).some((m) => m.direction !== "out" && m.bodyText.trim()) && !(item.messages ? "" : item.rawText).trim();
 
   // Showing the story marks it read for this user, and so does a new message arriving while it shows and the
   // tab is visible. "Mark as unread" only changes the count, never what arrived, so its badge stays. The
@@ -221,12 +223,14 @@ export default function StoryBlock({ item, onEdit, viewerContainer, highlight, s
       <Box sx={{ px: 1.75, pt: 1.25, pb: 1 }}>
         <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}>
           {select && (
+            // Every tick has a 44 px target (the negative margins keep the header line as it was). A card with only
+            // photos or videos has no text to click, so its tick is drawn bigger as well (owner, 19 Dec 2026)
             <Checkbox
-              size="small"
+              size={mediaOnly ? "medium" : "small"}
               checked={select.checked}
               onChange={select.onToggle}
               slotProps={{ input: { "aria-label": select.label } }}
-              sx={{ flexShrink: 0, p: 0.5, my: -0.5, ml: -0.75 }}
+              sx={{ flexShrink: 0, width: 44, height: 44, p: 0, my: -1.25, ml: -1.5, mr: mediaOnly ? -0.25 : -0.75 }}
             />
           )}
           <Typography noWrap title={item.draft.slug || undefined} sx={{ fontFamily: MONO, fontWeight: 600, fontSize: "0.8125rem", color: item.draft.slug ? "text.primary" : c.meta, minWidth: 0 }}>

@@ -3,7 +3,7 @@
 // What every desk screen reads and calls. Two providers fill it: the demo one (sample data, the default)
 // and the backend one (NEXT_PUBLIC_API_URL set). Screens never know which one they have.
 import { createContext, useContext } from "react";
-import { ActivityEntry, ApproveOutcome, District, DistrictChoice, DistrictFlags, EventChoice, FeedEntry, FetchRun, FootageSearch, FootageSearchQuery, FtpFolder, FtpListing, InboxFilters, IntakeItem, KindCounts, MergeOutcome, StoryDraft, TagChoices, TagEdit, TagName, TagSaveResult } from "@/types/desk";
+import { ActivityEntry, ApproveOutcome, CreateStoryResult, NewStoryInput, District, DistrictChoice, DistrictFlags, EventChoice, FeedEntry, FetchRun, FootageSearch, FootageSearchQuery, FtpFolder, FtpListing, InboxFilters, IntakeItem, KindCounts, MergeOutcome, StoryDraft, TagChoices, TagEdit, TagName, TagSaveResult } from "@/types/desk";
 import { Access, Role } from "@/lib/rbac";
 import { DeskUser } from "@/data/users";
 
@@ -103,6 +103,12 @@ export interface DeskContextValue {
   browseFtp: (path: string) => Promise<FtpListing>;
   /** Read-only search of one district's folders around the story's dates */
   searchFootage: (id: string, query: FootageSearchQuery) => Promise<FootageSearch>;
+  /** New story: make a story the desk typed (POST /desk/items). The story joins the list at once. */
+  createStory: (input: NewStoryInput) => Promise<CreateStoryResult>;
+  /** Read-only search of one district's folders around today, for a story that does not exist yet (New story) */
+  searchFootageNew: (query: FootageSearchQuery) => Promise<FootageSearch>;
+  /** Show a result the desk asked for (e.g. "Story created") as the desk notice */
+  announce: (text: string, tone?: NoticeTone) => void;
   /** Clear the story's unread badge for this user (optimistic; restored quietly if the backend refuses) */
   markRead: (id: string) => void;
   /** Put the unread badge back on the story for this user */

@@ -98,7 +98,7 @@ export default function SenderConversation({ group, onBack, editingId, onEditing
     : tooMany
       ? `At most ${MERGE_MAX} stories can be merged at once. Untick ${picked.length - MERGE_MAX}.`
       : picked.length < 2
-      ? "Tick the stories that belong together. A tick on any message selects its whole story."
+      ? "Tick the messages that make one story, then Merge."
       : `The earliest story is kept; the texts join in time order and all files come along.`;
   const canMerge = picked.length >= 2 && !tooMany && !blocked && !merging;
   const tickedText = picked.length === 0 ? "No stories ticked" : `${plural(picked.length, "story", "stories")} ticked`;
@@ -195,6 +195,9 @@ export default function SenderConversation({ group, onBack, editingId, onEditing
           </Box>
         </Box>
         {canSelect && (
+          // Each WhatsApp message arrives as its own story card (19 Dec 2026); the desk joins them here by hand
+          // describeChild: the tooltip describes the button (aria-describedby); its name stays the visible "Select" / "Done"
+          <Tooltip title={selecting ? "" : "Select messages to merge into one story"} describeChild>
           <Button
             size="small"
             variant={selecting ? "contained" : "outlined"}
@@ -209,6 +212,7 @@ export default function SenderConversation({ group, onBack, editingId, onEditing
           >
             {selecting ? "Done" : "Select"}
           </Button>
+          </Tooltip>
         )}
         {editing ? (
           <>
