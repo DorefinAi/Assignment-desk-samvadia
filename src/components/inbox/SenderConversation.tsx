@@ -4,8 +4,8 @@
 // opening at the newest. Each story carries its own decision row (StoryBlock). A search box above the messages
 // marks matches and steps through them. "Edit story" swaps the chat for that story's editor.
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Badge, Box, Button, CircularProgress, IconButton, Popover, Tooltip, Typography } from "@mui/material";
-import { ArrowLeft, Layers, ListChecks, MapPin, Sparkles, X } from "lucide-react";
+import { Badge, Box, Button, CircularProgress, IconButton, ListItemIcon, ListItemText, Menu, MenuItem, Popover, Tooltip, Typography } from "@mui/material";
+import { ArrowLeft, CheckSquare, Layers, ListChecks, MapPin, Sparkles, Square, X } from "lucide-react";
 import { useDesk } from "@/providers/DeskProvider";
 import { useCan } from "@/hooks/useCan";
 import { SOURCE_META } from "@/components/common/shared";
@@ -121,6 +121,25 @@ export default function SenderConversation({ group, onBack, editingId, onEditing
       }),
     [group.key]
   );
+  // Right-click on a card (owner, 19 Dec 2026): a small menu that starts Select with that card ticked, or ticks and
+  // unticks it while selecting. Text highlighted, a link, a video or a field keeps the browser's own menu (Copy).
+  const [cardMenu, setCardMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const onCardContextMenu = (id: string) => (e: React.MouseEvent) => {
+    if (!canSelect) return;
+    const target = e.target as HTMLElement;
+    if (target.closest("a, video, audio, input, textarea, select, [contenteditable=true]")) return;
+    if ((window.getSelection()?.toString() ?? "").trim()) return;
+    e.preventDefault();
+    setCardMenu({ id, x: e.clientX, y: e.clientY });
+  };
+  const menuTicked = !!cardMenu && selecting && selection.ids.includes(cardMenu.id);
+  const onMenuSelect = () => {
+    if (!cardMenu) return;
+    if (selecting) toggle(cardMenu.id);
+    else setSelection({ key: group.key, ids: [cardMenu.id] });
+    setCardMenu(null);
+  };
+
   // One stable tick object per story, so its messages only redraw when that story's tick changes
   const selects = useMemo(() => {
     if (!selecting) return null;
@@ -214,6 +233,23 @@ export default function SenderConversation({ group, onBack, editingId, onEditing
           </Button>
           </Tooltip>
         )}
+        <Menu
+          open={!!cardMenu}
+          onClose={() => setCardMenu(null)}
+          anchorReference="anchorPosition"
+          anchorPosition={cardMenu ? { top: cardMenu.y, left: cardMenu.x } : undefined}
+        >
+          <MenuItem onClick={onMenuSelect} dense>
+            <ListItemIcon>{menuTicked ? <Square size={16} aria-hidden /> : <CheckSquare size={16} aria-hidden />}</ListItemIcon>
+            <ListItemText>{!selecting ? "Select" : menuTicked ? "Untick" : "Tick"}</ListItemText>
+          </MenuItem>
+          {selecting && (
+            <MenuItem onClick={() => { setSelection(null); setCardMenu(null); focusLater(() => selectButton.current); }} dense>
+              <ListItemIcon><X size={16} aria-hidden /></ListItemIcon>
+              <ListItemText>Stop selecting</ListItemText>
+            </MenuItem>
+          )}
+        </Menu>
         {editing ? (
           <>
             {editing.ai.headlines.length > 0 && !editing.blind && (
@@ -275,7 +311,10 @@ export default function SenderConversation({ group, onBack, editingId, onEditing
         >
           {timeline.map((entry) =>
             entry.type === "story" ? (
-              <StoryBlock key={entry.key} item={entry.item} onEdit={onEditing} viewerContainer={pane} highlight={query} dayLabel={entry.day ?? undefined} showAvatar={firstOfDay.has(entry.item.id)} select={selects?.get(entry.item.id) ?? null} />
+              // display: contents keeps the layout as it was; the right-click still reaches this box
+              <Box key={entry.key} onContextMenu={onCardContextMenu(entry.item.id)} sx={{ display: "contents" }}>
+                <StoryBlock item={entry.item} onEdit={onEditing} viewerContainer={pane} highlight={query} dayLabel={entry.day ?? undefined} showAvatar={firstOfDay.has(entry.item.id)} select={selects?.get(entry.item.id) ?? null} />
+              </Box>
             ) : (
               <React.Fragment key={entry.key}>
                 {entry.day && (
