@@ -16,12 +16,12 @@ interface DeskFilterRowProps {
   onQuery?: (q: string) => void;
   placeholder?: string;
   searchLabel?: string;
-  /** yyyy-mm-dd, or null when the view is not one whole day */
-  day: string | null;
+  /** yyyy-mm-dd, or null when the view is not one whole day. Omit the date props for a filters-only row. */
+  day?: string | null;
   /** The date button's text when day is null; "All days" unless the page says what it shows ("Last hour") */
   otherLabel?: string;
-  today: string;
-  onDay: (day: string | null) => void;
+  today?: string;
+  onDay?: (day: string | null) => void;
   marked?: Set<string>;
   /** How many filters in the popover are not at their default */
   activeFilters: number;
@@ -58,12 +58,14 @@ export default function DeskFilterRow({ query = "", onQuery, placeholder = "Sear
         sx={{ flex: "1 1 220px", minWidth: 120, maxWidth: 280, height: 40, pl: 1.5, pr: 1, borderRadius: "12px", border: "1px solid", borderColor: "divider", backgroundColor: "background.paper", fontSize: "0.875rem", "&.Mui-focused": { borderColor: "text.primary" }, "& input::-webkit-search-cancel-button": { display: "none" } }}
       />
       )}
-      <DayPicker value={day ?? today} max={today} marked={marked} onChange={(d) => onDay(d)} label={day ? shortDay(day) : otherLabel} dot={isToday} />
-      {!isToday && (
-        <Button onClick={() => onDay(today)} aria-label="Show today" sx={{ height: 40, px: 1.25, borderRadius: "12px", color: "text.primary", fontWeight: 700, flexShrink: 0 }}>
-          Today
-        </Button>
-      )}
+      {onDay && today && <>
+        <DayPicker value={day ?? today} max={today} marked={marked} onChange={(d) => onDay(d)} label={day ? shortDay(day) : otherLabel} dot={isToday} />
+        {!isToday && (
+          <Button onClick={() => onDay(today)} aria-label="Show today" sx={{ height: 40, px: 1.25, borderRadius: "12px", color: "text.primary", fontWeight: 700, flexShrink: 0 }}>
+            Today
+          </Button>
+        )}
+      </>}
       <Button
         onClick={(e) => setAnchor(e.currentTarget)}
         aria-haspopup="dialog"

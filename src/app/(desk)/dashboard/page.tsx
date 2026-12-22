@@ -148,7 +148,7 @@ export default function DashboardPage() {
         })}
       </Box>
 
-      <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: "minmax(0, 1fr) minmax(0, 1fr)" }, gap: 2, alignItems: "stretch", "& > *": { minWidth: 0 } }}>
+      <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: "minmax(0, 1fr) minmax(0, 1fr)" }, gap: 2, alignItems: "start", "& > *": { minWidth: 0 } }}>
         <HourlyChart items={fromReporters} now={now} isToday={isToday} />
         <Leaderboard items={fromReporters} now={now} />
       </Box>

@@ -3,7 +3,7 @@
 // -> FTP folder (slug) -> RSS feed entry that Octopus pulls.
 
 /** portal: filed by a reporter in the reporter app */
-export type Source = "whatsapp" | "outlook" | "portal";
+export type Source = "whatsapp" | "outlook" | "portal" | "desk";
 
 export type Stage = "new" | "rejected" | "filing" | "filed" | "published";
 
@@ -157,6 +157,8 @@ export interface IntakeItem {
   /** Which of ai.headlines the AI panel is showing */
   aiHeadlineIndex: number;
   draft: StoryDraft;
+  /** Visual type returned by Samvadia; independent of file kinds. */
+  visualType?: string | null;
   stage: Stage;
   /** Backend only: held and sent_back show as stage "new", duplicate as "rejected"; this tells them apart */
   reviewState?: ReviewState;
@@ -432,6 +434,8 @@ export interface NewStoryInput {
   /** Made once per open dialog, so a double click never makes two stories */
   clientId: string;
   reporterId: string;
+  /** Optional visual type selected in New story; saved through the existing edit endpoint. */
+  visualType?: string | null;
   headline: string;
   body: string;
   districtCode: string | null;
@@ -443,4 +447,4 @@ export interface NewStoryInput {
   footagePath: string | null;
 }
 
-export type CreateStoryResult = { ok: true; id: string } | { ok: false; error: string };
+export type CreateStoryResult = { ok: true; id: string } | { ok: false; error: string; /** Made, but not finished: carry on with this one */ id?: string };

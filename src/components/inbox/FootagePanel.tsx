@@ -18,6 +18,8 @@ import { duration, fileExt, sizeLabel } from "./threadModel";
 interface FootagePanelProps {
   /** No frame of its own, for use inside a story card */
   flat?: boolean;
+  /** One summary row until expanded, within a story. */
+  compact?: boolean;
   item: IntakeItem;
   footage: Footage;
   /** Secondary text colour of the surface it sits on */
@@ -36,7 +38,7 @@ const VIDEO_EXT = new Set(["MP4", "MOV", "MXF", "AVI", "MKV", "MTS", "M2TS", "3G
 const IMAGE_EXT = new Set(["JPG", "JPEG", "PNG", "WEBP", "HEIC", "HEIF", "GIF", "BMP", "TIF", "TIFF"]);
 
 /** The backend's kind, or a guess from the extension for an older backend */
-function kindOf(f: FootageFile): FootageKind {
+export function kindOf(f: FootageFile): FootageKind {
   if (f.kind) return f.kind;
   const ext = fileExt(f.name);
   return VIDEO_EXT.has(ext) ? "video" : IMAGE_EXT.has(ext) ? "image" : "other";
@@ -51,7 +53,7 @@ function stateOf(f: FootageFile): FootageFile["previewState"] {
 }
 
 /** Why a file has nothing to play: said on its tile and, for a video, in the viewer */
-function missingNote(f: FootageFile): string {
+export function missingNote(f: FootageFile): string {
   switch (stateOf(f)) {
     case "expired":
       return "Preview expired: open it from the FTP.";
@@ -65,7 +67,7 @@ function missingNote(f: FootageFile): string {
 }
 
 /** A footage file in the chat's media shape, so it can use the same tile and viewer */
-function asAttachment(f: FootageFile, kind: FootageKind, folder: string | null): Attachment {
+export function asAttachment(f: FootageFile, kind: FootageKind, folder: string | null): Attachment {
   const ftpPath = folder ? `${folder.replace(/\/+$/, "")}/${f.name}` : f.name;
   return {
     // The full path when there is no key: two folders can each hold a "1.mp4"
@@ -174,7 +176,8 @@ function hint(item: IntakeItem, f: Footage): string | null {
   }
 }
 
-export default function FootagePanel({ item, footage, meta, onRecheck, onPick, viewerContainer, sx, flat = false }: FootagePanelProps) {
+export default function FootagePanel({ item, footage, meta, onRecheck, onPick, viewerContainer, sx, flat = false, compact = false }: FootagePanelProps) {
+  const [expanded, setExpanded] = useState(false);
   const [checking, setChecking] = useState(false);
   const [copied, setCopied] = useState(false);
   /** The plain file list under the tiles; folded away until asked for */
@@ -239,17 +242,32 @@ export default function FootagePanel({ item, footage, meta, onRecheck, onPick, v
   const onIndex = useCallback((n: number) => setOpenKey(entries[n]?.file.id ?? null), [entries]);
   const onClose = useCallback(() => setOpenKey(null), []);
   const making = previews && previews.total > 0 && previews.done < previews.total ? previews : null;
+  const failedPreviews = files.filter((f) => f.previewState === "failed").length;
   const listId = `footage-files-${item.id}`;
 
   const quietButton = { borderColor: "divider", color: "text.primary" };
 
   return (
-    <Box component="section" aria-labelledby={`footage-${item.id}`} sx={{ ...(flat ? {} : { borderRadius: "12px", border: "1px solid", borderColor: "divider", backgroundColor: "background.paper" }), color: "text.primary", px: 2, py: 1.5, ...sx }}>
+    <Box component="section" aria-labelledby={`footage-${item.id}`} sx={{ ...(flat ? {} : { borderRadius: "12px", border: "1px solid", borderColor: "divider", backgroundColor: "background.paper" }), color: "text.primary", px: compact ? 1.75 : 2, py: compact ? 1 : 1.5, ...sx }}>
+      {compact && (
+        <Button component="button" fullWidth onClick={() => setExpanded((v) => !v)}
+          aria-label={expanded ? "Hide footage details" : "Show footage details"}
+          aria-expanded={expanded} aria-controls={expanded ? `footage-details-${item.id}` : undefined}
+          sx={{ justifyContent: "flex-start", gap: 1, p: 0, minHeight: 36, color: "text.primary", textAlign: "left", flexWrap: "wrap" }}>
+          <Typography id={`footage-${item.id}`} component="span" sx={{ fontSize: "0.8125rem", fontWeight: 600 }}>Footage</Typography>
+          <FootageTag footage={footage} />
+          <Typography component="span" sx={{ fontSize: "0.75rem", color: meta }}>{files.length} {files.length === 1 ? "file" : "files"}</Typography>
+          {making && <Typography component="span" sx={{ fontSize: "0.75rem", color: meta }}>Previews {making.done}/{making.total}</Typography>}
+          {failedPreviews > 0 && <Typography component="span" sx={{ fontSize: "0.75rem", color: "error.main" }}>{failedPreviews} failed</Typography>}
+          <ChevronDown size={15} aria-hidden style={{ marginLeft: "auto", transform: expanded ? "rotate(180deg)" : undefined }} />
+        </Button>
+      )}
+      {(!compact || expanded) && <Box id={`footage-details-${item.id}`} sx={compact ? { pt: 1 } : undefined}>
       <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
-        <Typography id={`footage-${item.id}`} component="h3" sx={{ fontSize: "0.875rem", fontWeight: 600 }}>
+        {!compact && <Typography id={`footage-${item.id}`} component="h3" sx={{ fontSize: "0.875rem", fontWeight: 600 }}>
           Footage
-        </Typography>
-        <FootageTag footage={footage} />
+        </Typography>}
+        {!compact && <FootageTag footage={footage} />}
         <Box sx={{ flex: 1 }} />
         {onRecheck && (
           <Button size="small" variant="outlined" onClick={recheck} disabled={checking} startIcon={checking ? <CircularProgress size={13} color="inherit" /> : <RefreshCw size={14} />} sx={quietButton}>
@@ -339,6 +357,7 @@ export default function FootagePanel({ item, footage, meta, onRecheck, onPick, v
         </>
       )}
 
+      </Box>}
       {entries.length > 0 && <MediaViewer entries={entries} index={openIndex < 0 ? null : openIndex} onIndex={onIndex} onClose={onClose} container={viewerContainer} />}
     </Box>
   );

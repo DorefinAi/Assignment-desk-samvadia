@@ -8,11 +8,13 @@ import React, { useCallback, useContext, useMemo, useState } from "react";
 import { Box, ButtonBase, Typography } from "@mui/material";
 import { Mail } from "lucide-react";
 import RichText from "./RichText";
+import CopyTextButton from "./CopyTextButton";
 import { Attachment, DeskEvent, IntakeItem } from "@/types/desk";
 import { Stamp, TimeLine, timeLineSx } from "./MessageTime";
 import { Album, FileRows } from "./MediaGrid";
 import MediaViewer, { ViewerEntry } from "./MediaViewer";
 import { ChatColors, useChatColors } from "./chatTheme";
+import { SOURCE_META } from "@/components/common/shared";
 import { AlbumBlock, buildThread, clockTime, MessageGroup, TextBlock } from "./threadModel";
 
 /** Bubble width on the chat wall */
@@ -75,8 +77,9 @@ function TextBubble({ block, first, onRetry, highlight, c }: { block: TextBlock;
           </Box>
         </Box>
       )}
+      {text !== "" && <CopyTextButton text={text} sx={{ position: "absolute", top: 2, right: 2, zIndex: 1 }} />}
       {text !== "" && (
-        <Typography component="div" sx={{ ...TEXT, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+        <Typography component="div" sx={{ ...TEXT, whiteSpace: "pre-wrap", overflowWrap: "anywhere", pr: 3.5 }}>
           <RichText text={text} highlight={highlight} />
           {stampInText && <Stamp message={message} at={message.receivedAt} c={c} />}
         </Typography>
@@ -108,15 +111,6 @@ function TextBubble({ block, first, onRetry, highlight, c }: { block: TextBlock;
 
 function AlbumBubble({ block, first, onOpen, onRetry, highlight, c }: { block: AlbumBlock; first: boolean; onOpen: (file: Attachment) => void; onRetry?: (id: string) => void; highlight: string; c: ChatColors }) {
   const flat = useContext(Flat);
-  // On the photo's dark scrim the time is white
-  const onPhoto = useMemo(() => ({ ...c, meta: "#fff" }), [c]);
-  // No caption: the time sits on the photo, the way WhatsApp shows it. pointerEvents stays on only for the
-  // "Taken in" hover title; the tile under it still opens on a click anywhere else.
-  const overlay = !block.caption && (
-    <Typography component="span" sx={{ ...timeLineSx(onPhoto), position: "absolute", right: 6, bottom: 6, px: 0.75, borderRadius: "8px", backgroundColor: "rgba(0, 0, 0, 0.45)", lineHeight: "18px", pointerEvents: "none", "& [title]": { pointerEvents: "auto" } }}>
-      <TimeLine message={block.message} at={block.at} c={onPhoto} />
-    </Typography>
-  );
   return (
     <Box sx={{ ...bubbleSx(c, first, flat), p: "3px" }}>
       {block.files.length > 0 && (
@@ -124,13 +118,32 @@ function AlbumBubble({ block, first, onOpen, onRetry, highlight, c }: { block: A
           <FileRows files={block.files} onRetry={onRetry} />
         </Box>
       )}
-      <Album tiles={block.tiles} onOpen={onOpen} overlay={overlay} />
-      {block.caption && (
+      <Album compact={flat} tiles={block.tiles} onOpen={onOpen} />
+      {block.caption ? (
         <Typography component="div" sx={{ ...TEXT, maxWidth: 343, px: 0.75, pt: 0.5, pb: 0.25, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
           <RichText text={block.caption} highlight={highlight} />
           <Stamp message={block.message} at={block.at} c={c} />
         </Typography>
+      ) : (
+        <Box sx={{ display: "flex", justifyContent: "flex-end", minWidth: 40, px: 0.75, pt: 0.25 }}>
+          <Typography component="span" sx={timeLineSx(c)}><TimeLine message={block.message} at={block.at} c={c} /></Typography>
+        </Box>
       )}
+    </Box>
+  );
+}
+
+function SourceTag({ group, c }: { group: MessageGroup; c: ChatColors }) {
+  const meta = SOURCE_META[group.source];
+  const first = group.blocks[0];
+  const at = first?.message.receivedAt;
+  return (
+    <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, width: "100%", mb: 0.25 }}>
+      <Box component="span" sx={{ display: "inline-flex", alignItems: "center", gap: 0.5, px: 0.625, py: 0.25, borderRadius: "6px", backgroundColor: c.bubbleInset, color: "text.primary", fontSize: "0.6875rem", fontWeight: 600, lineHeight: "16px" }}>
+        <meta.Icon size={12} color={meta.color} />
+        {meta.label}
+      </Box>
+      {at && <Typography component="time" dateTime={at} sx={{ color: c.meta, fontSize: "0.6875rem", fontVariantNumeric: "tabular-nums" }}>{clockTime(at)}</Typography>}
     </Box>
   );
 }
@@ -140,7 +153,8 @@ function AlbumBubble({ block, first, onOpen, onRetry, highlight, c }: { block: A
 const Group = React.memo(function Group({ group, name, hideName, onOpen, onRetry, highlight, c }: { group: MessageGroup; name: string; hideName?: boolean; onOpen: (file: Attachment) => void; onRetry?: (id: string) => void; highlight: string; c: ChatColors }) {
   const flat = useContext(Flat);
   return (
-    <Box component="article" aria-label={group.reply ? `${name}, reply` : name} sx={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "3px", ...(flat ? { px: 0.75 } : { maxWidth: BUBBLE_MAX, ml: 1 }) }}>
+    <Box component="article" aria-label={group.reply ? `${name}, reply` : name} sx={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "3px", ...(flat ? { px: 0.75, width: "100%", minWidth: 0, "& > * + *": { borderTop: "1px solid", borderColor: c.line, mt: 0.75, pt: 1 } } : { maxWidth: BUBBLE_MAX, ml: 1 }) }}>
+      {flat && <SourceTag group={group} c={c} />}
       {!hideName && <Typography component="h3" title={group.senderContact || undefined} sx={{ ml: 0.5, mb: "1px", fontSize: "0.78125rem", fontWeight: 600, lineHeight: 1.4, color: c.name[group.source] }}>
         {name}
         {group.reply && (

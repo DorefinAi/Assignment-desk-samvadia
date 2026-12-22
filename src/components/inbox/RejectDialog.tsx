@@ -7,13 +7,13 @@ const REASONS = ["Duplicate of another story", "Not news / advertising", "Alread
 
 /** Same shape as the digital desk's reject dialog: pick one reason, add an optional note ("Other" needs the note).
  *  withTags: the story has brain tags, so the desk can say they are right; a rejected story is a training label too. */
-export default function RejectDialog({ headline, onReject, onClose, withTags = false }: { headline: string; onReject: (reason: string, note: string, tagsConfirmed: boolean) => void; onClose: () => void; withTags?: boolean }) {
+export default function RejectDialog({ headline, onReject, onClose, withTags = false, busy = false }: { headline: string; onReject: (reason: string, note: string, tagsConfirmed: boolean) => void; onClose: () => void; withTags?: boolean; busy?: boolean }) {
   const [reason, setReason] = useState("");
   const [note, setNote] = useState("");
   const [tagsRight, setTagsRight] = useState(false);
   const ready = reason !== "" && (reason !== "Other" || note.trim() !== "");
   return (
-    <Dialog open onClose={onClose} fullWidth maxWidth="xs" slotProps={{ paper: { sx: { borderRadius: "16px" } } }}>
+    <Dialog open onClose={busy ? undefined : onClose} fullWidth maxWidth="xs" slotProps={{ paper: { sx: { borderRadius: "16px" } } }}>
       <DialogTitle sx={{ fontSize: "1rem", fontWeight: 700, pb: 0.5 }}>Reject this story</DialogTitle>
       <DialogContent>
         <Typography sx={{ fontSize: "0.8125rem", color: "text.secondary", mb: 1.5, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{headline}</Typography>
@@ -42,10 +42,10 @@ export default function RejectDialog({ headline, onReject, onClose, withTags = f
         )}
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2.5 }}>
-        <Button onClick={onClose} sx={{ color: "text.primary" }}>
+        <Button disabled={busy} onClick={onClose} sx={{ color: "text.primary" }}>
           Cancel
         </Button>
-        <Button variant="contained" color="error" onClick={() => onReject(reason, note.trim(), withTags && tagsRight)} disabled={!ready}>
+        <Button variant="contained" color="error" onClick={() => onReject(reason, note.trim(), withTags && tagsRight)} disabled={!ready || busy}>
           Reject
         </Button>
       </DialogActions>

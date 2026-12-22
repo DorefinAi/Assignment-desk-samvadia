@@ -1,0 +1,617 @@
+"use client";
+
+
+// Always-mounted Intake editor. A dropped message contributes its whole story and every visual, but no
+// server write happens until Send to Octopus. The saved target and reporter survive retries. Send keeps the rules the
+// Approve popup had: only changed fields are saved, a colleague's change stops it, and a slug Samvadia made or remade
+// is shown first and needs a second press.
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, IconButton, InputAdornment, LinearProgress, MenuItem, TextField, Tooltip, Typography } from "@mui/material";
+import { ArrowLeft, FolderOpen, Plus, Sparkles, Trash2, Upload } from "lucide-react";
+import { deskUploadHttp } from "@/lib/deskUploadHttp";
+import { cancelUpload, cancelUploadsQuietly, isAllowedFile, refusedFilesMessage, UploadAborted, uploadFile } from "@/lib/uploads";
+import { Attachment, District, Footage, FootageHit, IntakeItem } from "@/types/desk";
+import { useDesk } from "@/providers/DeskProvider";
+import { useCan } from "@/hooks/useCan";
+import { CATEGORIES, LOCATIONS, normaliseSlug, slugError } from "@/lib/slug";
+import { KIND_ICON, MONO } from "@/components/common/shared";
+import { headlineFromStory, STORY_MAX, storyEntryProblem, storyPatch, VISUAL_TYPES } from "@/lib/storyEntry";
+import { duration, isTile, sizeLabel } from "./threadModel";
+import { MediaTile } from "./MediaGrid";
+import MediaViewer, { ViewerEntry } from "./MediaViewer";
+import { asAttachment, kindOf, missingNote } from "./FootagePanel";
+import CopyTextButton from "./CopyTextButton";
+import UploadDialog from "./UploadDialog";
+import { istStamp } from "@/lib/ist";
+import ReporterPicker from "./ReporterPicker";
+import { FootagePickerDialog } from "./FtpPickerDialog";
+import { reviewPatch, reviewTarget, sameStory, selectionProblem } from "./selectionReview";
+import { EditedField, EMPTY_NEW_STORY, fillFromMessages, NewStoryDraftState, mergedAs, refill, sameSender, sendProblem, takeLatest, unchanged, wantedDraft } from "./newStoryDraft";
+
+type UploadState = "pending" | "uploading" | "done" | "failed";
+type Row = { key: string; file: File; state: UploadState; progress: number; message?: string; uploadId: string | null; removing?: boolean };
+
+function UploadRow({ row, disabled, onRetry, onRemove }: { row: Row; disabled: boolean; onRetry: () => void; onRemove: () => void }) {
+  const Icon = KIND_ICON[fileKind(row.file.name)];
+  return (
+    <Box sx={{ display: "flex", alignItems: "center", gap: 1, px: 1, py: 0.75, border: "1px solid", borderColor: row.state === "failed" ? "error.main" : "divider", borderRadius: "8px" }}>
+      <Icon size={16} aria-hidden style={{ flexShrink: 0 }} />
+      <Box sx={{ minWidth: 0, flex: 1 }}>
+        <Typography noWrap sx={{ fontSize: "0.75rem" }}>{row.file.name}</Typography>
+        {row.state === "uploading" && <LinearProgress variant="determinate" value={row.progress} aria-label={`Uploading ${row.file.name}`} sx={{ mt: 0.5, height: 3 }} />}
+        {(row.state === "done" || row.state === "failed") && <Typography sx={{ fontSize: "0.6875rem", color: row.state === "failed" ? "error.main" : "text.secondary" }}>{row.state === "done" ? "Uploaded" : row.message}</Typography>}
+      </Box>
+      {row.state === "failed" && <Button size="small" disabled={disabled} onClick={onRetry}>Retry</Button>}
+      <Tooltip title={row.state === "done" ? "Already on the story, so it cannot be removed here" : "Remove file"}><span><IconButton size="small" aria-label={`Remove ${row.file.name}`} disabled={disabled || row.removing || row.state === "done"} onClick={onRemove}><Trash2 size={14} /></IconButton></span></Tooltip>
+    </Box>
+  );
+}
+
+function fileKind(name: string): Attachment["kind"] {
+  const ext = name.split(".").pop()?.toLowerCase() ?? "";
+  if (["jpg", "jpeg", "png", "gif", "webp", "heic", "heif"].includes(ext)) return "image";
+  if (["mp4", "mov", "m4v", "webm"].includes(ext)) return "video";
+  if (["mp3", "wav", "m4a", "aac", "ogg", "opus"].includes(ext)) return "audio";
+  return "document";
+}
+
+/** crypto.randomUUID needs a secure page; a desk opened over plain http on the office network gets the same shape */
+function newClientId(): string {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const h = Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20)}`;
+}
+
+const NO_FOOTAGE: Footage = { status: "not_checked", path: null, files: [], bytes: 0, checkedAt: null, waitUntil: null };
+/** A browser says only "Failed to fetch" when there is no answer */
+const readable = (cause: unknown, other: string) => cause instanceof TypeError ? "No answer from Samvadia. Your draft is kept; try again." : cause instanceof Error ? cause.message : other;
+const CHANGED = "This story changed while you were working on it. Nothing was sent. The latest version is shown now: check it, then press Send to Octopus.";
+const STORY_DRAG = "application/x-samvadia-story";
+/** Only a story card or files are for the panel; text dragged into a field goes to that field */
+const forPanel = (types: readonly string[]) => types.includes(STORY_DRAG) || types.includes("Files");
+
+export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel = "Back to reporters" }: { /** A story sent here by its Add button; n makes a second press count */ incoming?: { id: string; n: number } | null; onCreated: (id: string) => void; onBack?: () => void; backLabel?: string }) {
+  const desk = useDesk();
+  const { items, reporters, live, ensureReporter, createStory, readStory, saveStory, districts, setFootage, approve, districtChoices, searchFootageNew, announce } = desk;
+  const allowed = useCan("intake.review") && live;
+  const [draft, setDraft] = useState<NewStoryDraftState>(EMPTY_NEW_STORY);
+  const [dropped, setDropped] = useState<IntakeItem[]>([]);
+  const [rows, setRows] = useState<Row[]>([]);
+  const [picker, setPicker] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [viewing, setViewing] = useState<string | null>(null);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [serverAttached, setServerAttached] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [choices, setChoices] = useState<District[]>([]);
+  const [needsDistrict, setNeedsDistrict] = useState(false);
+  const [filingDistrict, setFilingDistrict] = useState("");
+  const [noDistrict, setNoDistrict] = useState(false);
+  const [suggestions, setSuggestions] = useState<FootageHit[]>([]);
+  const [searchingFtp, setSearchingFtp] = useState(false);
+  const [check, setCheck] = useState<string | null>(null);
+  /** targetId for drawing the panel */
+  const [target, setTarget] = useState<string | null>(null);
+  const [edited, setEdited] = useState<ReadonlySet<EditedField>>(new Set());
+  /** The desk's own text, when a change by someone else took its place */
+  const [mine, setMine] = useState<string | null>(null);
+  /** The target as last read back; null until then (and right after a merge) */
+  const seen = useRef<IntakeItem | null>(null);
+  /** The story whose approval was asked for, in case its answer never arrives */
+  const approving = useRef<string | null>(null);
+  /** Files uploaded from here since `seen` was read */
+  const ownFiles = useRef(0);
+  const createdReporter = useRef<{ id: string } | null>(null);
+  const targetId = useRef<string | null>(null);
+  const clientId = useRef("");
+  const sendingLock = useRef(false);
+  const fileSeq = useRef(0);
+  const abort = useRef(new AbortController());
+  useEffect(() => {
+    const controller = new AbortController();
+    abort.current = controller;
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    if (!allowed) return;
+    let liveRequest = true;
+    districtChoices().then((list) => { if (liveRequest) setChoices(list ?? []); }).catch(() => undefined);
+    return () => { liveRequest = false; };
+  }, [allowed, districtChoices]);
+
+  // What the dropped messages bring, as the centre shows it: each message's own photos and videos, then the
+  // FTP footage found for it. Every one opens in the same viewer; nothing is copied or changed.
+  const visuals = useMemo(() => {
+    const seen = new Set<string>();
+    const entries: ViewerEntry[] = [];
+    let files = 0;
+    for (const item of dropped) {
+      for (const file of item.attachments) {
+        if (seen.has(file.id)) continue;
+        seen.add(file.id);
+        files += 1;
+        if (isTile(file)) entries.push({ file, senderName: item.sender.name, receivedAt: item.receivedAt });
+      }
+      const footage = item.footage;
+      for (const raw of footage?.files ?? []) {
+        const kind = kindOf(raw);
+        const media = asAttachment(raw, kind, footage?.path ?? null);
+        const id = `footage:${item.id}:${media.id}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        files += 1;
+        if (kind === "other" || !(media.thumbUrl || media.previewUrl)) continue;
+        entries.push({
+          file: { ...media, id },
+          senderName: raw.name,
+          receivedAt: raw.modified ?? "",
+          meta: [raw.bytes > 0 ? sizeLabel(media.sizeMb) : "", duration(raw.durationSec), raw.modified ? istStamp(new Date(raw.modified).getTime()) : ""].filter(Boolean).join(" · "),
+          missingNote: missingNote(raw),
+        });
+      }
+    }
+    return { entries, files };
+  }, [dropped]);
+  const viewIndex = viewing === null ? -1 : visuals.entries.findIndex((entry) => entry.file.id === viewing);
+  // The open visual left the draft: close the viewer
+  if (viewing !== null && viewIndex < 0) setViewing(null);
+  const SHOWN = 9;
+  const shownTiles = visuals.entries.slice(0, SHOWN);
+  const moreTiles = visuals.entries.length - shownTiles.length;
+
+  // A slug enables read-only FTP suggestions. No folder is chosen automatically and no FTP file changes.
+  const slug = draft.slug.trim();
+  const location = draft.location;
+  useEffect(() => {
+    let active = true;
+    const timer = window.setTimeout(() => {
+      if (!slug || !allowed) { setSuggestions([]); setSearchingFtp(false); return; }
+      setSearchingFtp(true);
+      searchFootageNew({ q: slug, days: 0, district: location || null }).then((found) => {
+        if (active) { setSuggestions(found.results.slice(0, 3)); setSearchingFtp(false); }
+      }).catch(() => { if (active) { setSuggestions([]); setSearchingFtp(false); } });
+    }, 500);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [slug, location, allowed, searchFootageNew]);
+
+  const mark = (field: EditedField) => setEdited((current) => new Set(current).add(field));
+  const patch = (next: Partial<NewStoryDraftState>) => setDraft((current) => ({ ...current, ...next }));
+
+  const clear = useCallback(() => {
+    setDraft(EMPTY_NEW_STORY);
+    setDropped([]);
+    setRows([]);
+    setSuggestions([]);
+    setError(null);
+    setServerAttached(false);
+    setNeedsDistrict(false);
+    setFilingDistrict("");
+    setNoDistrict(false);
+    setEdited(new Set());
+    createdReporter.current = null;
+    targetId.current = null;
+    setTarget(null);
+    clientId.current = "";
+    seen.current = null;
+    approving.current = null;
+    ownFiles.current = 0;
+    setCheck(null);
+    setMine(null);
+  }, []);
+
+  const addMessage = (item: IntakeItem) => {
+    if (!allowed || sending) return;
+    if (serverAttached) { setError("This draft is already saved in Samvadia. Send or discard it before adding different messages."); return; }
+    if (dropped.some((existing) => existing.id === item.id)) return;
+    const next = [...dropped, item];
+    const blocked = selectionProblem(next);
+    if (blocked) { setError(blocked); return; }
+    if (!sameSender(next)) { setError("Only stories from the same reporter can become one story. Send or discard this one first."); return; }
+    setError(null); setCheck(null);
+    setDropped(next);
+    setDraft((current) => fillFromMessages(current, next, edited, item));
+  };
+  // The Add button on a story does what a drop does (adjusted during render, not in an effect)
+  const [taken, setTaken] = useState(0);
+  if (incoming && incoming.n !== taken) {
+    setTaken(incoming.n);
+    const item = items.find((candidate) => candidate.id === incoming.id);
+    if (item) addMessage(item);
+  }
+
+  // The dropped stories as the desk has them now: someone else may have edited or decided one meanwhile. One the list
+  // no longer shows may only be hidden by a filter, so it stays as it was; Send reads it from the server first.
+  const latest = dropped.map((item) => items.find((candidate) => candidate.id === item.id) ?? item);
+  const lost = !serverAttached && !sending && latest.some((now) => now.stage !== "new" || !!now.mergedInto);
+  const changed = !serverAttached && !sending && !lost && latest.some((now, n) => !sameStory(dropped[n], now));
+  const waiting = (target ? [items.find((candidate) => candidate.id === target)] : latest).some((now) => !!now?.attachments.some((file) => file.state === "downloading"));
+  /** Show these messages as they are now; the desk's own text is kept, in place or aside */
+  const takeMessages = (now: IntakeItem[]) => {
+    const next = now.filter((item) => item.stage === "new" && !item.mergedInto);
+    const merged = refill(draft, dropped, next, edited);
+    setDropped(next);
+    setDraft(merged.draft);
+    setMine((aside) => merged.mine ?? aside);
+  };
+  /** Read from the server: a story joined to another has left the list, and must not be counted twice */
+  const showLatest = async () => {
+    if (sendingLock.current) return;
+    sendingLock.current = true;
+    setSending(true);
+    setError(null); setCheck(null);
+    try {
+      takeMessages((await Promise.all(dropped.map((item) => readStory(item.id)))).map((copy) => copy.item));
+    } catch (cause) {
+      setError(readable(cause, "The latest version could not be read. Try again; your draft is kept."));
+    } finally {
+      sendingLock.current = false;
+      setSending(false);
+    }
+  };
+
+  const addFiles = (list: FileList | File[]) => {
+    if (!allowed || sending) return;
+    const files = Array.from(list);
+    const refused = refusedFilesMessage(files.filter((file) => !isAllowedFile(file.name)).map((file) => file.name));
+    if (refused) setError(refused);
+    setRows((current) => {
+      const next = [...current];
+      const existing = new Set(next.map((row) => `${row.file.name}:${row.file.size}:${row.file.lastModified}`));
+      for (const file of files) {
+        const key = `${file.name}:${file.size}:${file.lastModified}`;
+        if (isAllowedFile(file.name) && !existing.has(key)) {
+          next.push({ key: `${++fileSeq.current}-${key}`, file, state: "pending", progress: 0, uploadId: null });
+          existing.add(key);
+        }
+      }
+      return next;
+    });
+  };
+
+  const uploadRows = async (itemId: string) => {
+    const pending = rows.filter((row) => row.state !== "done");
+    for (const row of pending) {
+      setRows((current) => current.map((r) => r.key === row.key ? { ...r, state: "uploading", progress: 0, message: undefined } : r));
+      try {
+        await uploadFile(deskUploadHttp, itemId, row.file, abort.current.signal, row.uploadId, {
+          onProgress: (sent, total) => setRows((current) => current.map((r) => r.key === row.key ? { ...r, progress: total ? Math.round((sent / total) * 100) : 100 } : r)),
+          onUploadId: (uploadId) => setRows((current) => current.map((r) => r.key === row.key ? { ...r, uploadId } : r)),
+        });
+        setRows((current) => current.map((r) => r.key === row.key ? { ...r, state: "done", progress: 100 } : r));
+        ownFiles.current += 1;
+      } catch (cause) {
+        if (cause instanceof UploadAborted) throw cause;
+        const message = cause instanceof Error ? cause.message : "Upload failed.";
+        setRows((current) => current.map((r) => r.key === row.key ? { ...r, state: "failed", message } : r));
+        throw new Error(`${row.file.name} was not uploaded. Retry Send to Octopus; completed parts and your draft are kept.`);
+      }
+    }
+  };
+
+  const removeRow = async (row: Row) => {
+    if (row.state === "done" || row.removing) return;
+    if (row.uploadId) {
+      setRows((current) => current.map((r) => r.key === row.key ? { ...r, removing: true } : r));
+      const out = await cancelUpload(deskUploadHttp, row.uploadId);
+      if (!out.removed) {
+        setRows((current) => current.map((r) => r.key === row.key ? { ...r, removing: false, ...(out.onStory ? { state: "done" as const, progress: 100 } : {}), message: out.message } : r));
+        return;
+      }
+    }
+    setRows((current) => current.filter((r) => r.key !== row.key));
+  };
+  const discard = () => {
+    cancelUploadsQuietly(deskUploadHttp, rows.flatMap((row) => (row.uploadId && row.state !== "done" ? [row.uploadId] : [])));
+    clear();
+  };
+
+  /** Someone else, or the reporter, changed the story: show their copy and send nothing */
+  const showChanged = (was: IntakeItem, now: IntakeItem): never => {
+    const next = takeLatest(draft, was, now);
+    seen.current = now;
+    ownFiles.current = 0;
+    if (dropped.length) setDropped([now]); // its files are shown as well
+    setDraft(next.draft);
+    setMine((aside) => next.mine ?? aside);
+    throw new Error(CHANGED);
+  };
+  /** From here on it is this one story in Samvadia: every retry goes on with it */
+  const hold = (id: string) => { targetId.current = id; setTarget(id); setServerAttached(true); };
+  const sent = (id: string, storySlug: string) => { announce(`Sent ${storySlug} to Octopus.`); clear(); onCreated(id); };
+
+  const send = async () => {
+    if (sendingLock.current || removing) return;
+    const problem = sendProblem(draft);
+    if (problem) { setError(problem); return; }
+    if (needsDistrict && !filingDistrict && !noDistrict) { setError("Choose a filing district, or No district."); return; }
+    if (lost || changed) { setError("A story here changed after you added it. Press Use latest first."); return; }
+    const visualProblem = storyEntryProblem(draft.visualType);
+    if (visualProblem) { setError(visualProblem); return; }
+    sendingLock.current = true;
+    setSending(true);
+    setError(null); setCheck(null);
+    try {
+      let reporterId = createdReporter.current?.id || draft.reporterId;
+      if (!reporterId && draft.newName.trim()) {
+        const made = await ensureReporter(draft.newName.trim());
+        createdReporter.current = made;
+        reporterId = made.id;
+        setDraft((current) => ({ ...current, reporterId: made.id, newName: "" }));
+      }
+      if (!reporterId) throw new Error("Choose a reporter or use + Add Name. Samvadia needs a saved reporter before it can file this story; your draft is unchanged.");
+
+      const had = targetId.current;
+      let id = had;
+      if (!id && !dropped.length) {
+        clientId.current ||= newClientId();
+        const created = await createStory({
+          clientId: clientId.current,
+          reporterId,
+          visualType: draft.visualType || null,
+          ...storyPatch(draft.story),
+          districtCode: draft.location || null,
+          category: draft.category || null,
+          priority: draft.priority,
+          slug: draft.slug.trim() || null,
+          footagePath: draft.footagePath,
+        });
+        if (!created.ok) {
+          if (created.id) hold(created.id);
+          throw new Error(created.error);
+        }
+        id = created.id;
+      } else if (!id) {
+        const blocked = selectionProblem(dropped);
+        if (blocked) throw new Error(blocked);
+        if (dropped.length > 1) {
+          // Combining cannot be taken back lightly: only on the messages as the desk sees them. An earlier try whose
+          // answer was lost shows here too, as one story already joined to the other.
+          const now = (await Promise.all(dropped.map((item) => readStory(item.id)))).map((copy) => copy.item);
+          if (now.some((item, n) => !unchanged(dropped[n], item))) { takeMessages(now); throw new Error(CHANGED); }
+        }
+        id = await reviewTarget(desk, dropped, null, hold);
+      }
+      // One dropped story is not ours yet: until something is saved on it, the draft can still take more messages
+      if (!dropped.length) hold(id);
+
+      // What is there now decides, not what this page last heard
+      const first = await readStory(id);
+      const read = first.item;
+      if (approving.current === id && read.reviewState === "approved") {
+        // The earlier press did get through; only its answer was lost. Anything added after it is not in the story
+        const leftOut = Object.keys(reviewPatch(read.draft, wantedDraft(read.draft, draft))).length > 0 || rows.some((row) => row.state !== "done")
+          || reporterId !== (read.reporterId ?? "") || draft.visualType !== (read.visualType ?? "")
+          || ((edited.has("footagePath") || !!draft.footagePath) && draft.footagePath !== (read.footage?.path ?? null));
+        if (leftOut) throw new Error("This story has already gone to Octopus. What you changed or added after that is not in it. Do not send it again; discard this draft.");
+        sent(id, read.draft.slug);
+        return;
+      }
+      if (read.stage !== "new" || read.mergedInto) throw new Error("Someone else has already decided this story. Nothing was changed. Discard this draft.");
+      const known = had ? seen.current : dropped.length === 1 ? dropped[0] : null;
+      if (known) {
+        if (!unchanged(known, read, ownFiles.current)) showChanged(known, read);
+      } else if (dropped.length) {
+        // Just combined: its text must be the pieces the desk read, with nothing newer in it
+        const pieces = mergedAs(dropped, read);
+        if (!unchanged(pieces, read)) showChanged(pieces, read);
+      }
+      seen.current = read;
+      ownFiles.current = 0;
+
+      // Only what the desk changed is saved: an unchanged slug sent along would count as typed by hand
+      const changes = reviewPatch(read.draft, wantedDraft(read.draft, draft));
+      const newReporter = reporterId !== (read.reporterId ?? "") ? reporterId : undefined;
+      const newType = draft.visualType !== (read.visualType ?? "") && (draft.visualType || edited.has("visualType")) ? draft.visualType || null : undefined;
+      const dirtyNow = Object.keys(changes).length > 0 || !!newReporter || newType !== undefined;
+      const now = dirtyNow ? (await saveStory(id, first.version, changes, { reporterId: newReporter, visualType: newType })).item : read;
+      if (dirtyNow) {
+        seen.current = now;
+        hold(id);
+        // A message that came in between does not stop the save, and may not be in the text just saved
+        if ((now.messages?.length ?? 0) !== (read.messages?.length ?? 0) || now.attachments.length !== read.attachments.length) showChanged(read, now);
+      }
+      const shownSlug = draft.slug.trim();
+      setDraft((current) => ({ ...current, slug: now.draft.slug }));
+      const footage = now.footage?.path ?? null;
+      const newFootage = draft.footagePath !== footage && (edited.has("footagePath") || (!!draft.footagePath && !footage));
+      if (newFootage) {
+        hold(id);
+        const footageError = await setFootage(id, draft.footagePath);
+        if (footageError) throw new Error(`The story was saved, but the FTP selection was not: ${footageError}`);
+      }
+      // The desk's own folder choice is not a change by someone else
+      const held: IntakeItem = newFootage ? { ...now, footage: { ...(now.footage ?? NO_FOOTAGE), path: draft.footagePath } } : now;
+      seen.current = held;
+      const folder = held.footage?.path ?? null;
+      if (folder !== draft.footagePath) {
+        // Combining keeps one folder, and it may not be the one shown: the desk sees it before it goes
+        setDraft((current) => ({ ...current, footagePath: folder }));
+        setCheck("Saved, not sent yet. The FTP folder shown now is the one that goes with this story: check it and the slug, then press Send to Octopus.");
+        return;
+      }
+      if (!now.draft.slug) throw new Error("Saved, but Samvadia has no slug for it yet. Type one, or wait a moment and try again.");
+      if (now.draft.slug !== shownSlug) { setCheck("Saved, not sent yet. The slug is new: check it, then press Send to Octopus."); return; }
+      if (rows.some((row) => row.state !== "done")) {
+        hold(id);
+        await uploadRows(id);
+      }
+      // Uploads can take minutes: approve only what the desk has seen
+      const last = (await readStory(id)).item;
+      if (last.stage !== "new" || last.mergedInto) throw new Error("Someone else has already decided this story. Discard this draft.");
+      if (!unchanged(held, last, ownFiles.current)) showChanged(held, last);
+      seen.current = last;
+      ownFiles.current = 0;
+      const choice = needsDistrict ? (noDistrict ? { noDistrict: true as const } : { code: filingDistrict }) : undefined;
+      hold(id);
+      approving.current = id;
+      const result = await approve(id, choice);
+      if (result.status === "district_needed") {
+        approving.current = null;
+        setNeedsDistrict(true);
+        throw new Error(`${result.message} Choose the district above, then press Send to Octopus.`);
+      }
+      if (result.status !== "done") {
+        // No answer is not a no: ask what became of it before saying so
+        const after = await readStory(id).catch(() => null);
+        if (after?.item.reviewState !== "approved") throw new Error(after ? "The story was saved in Samvadia but was not sent to Octopus. Retry Send to Octopus; it will reuse the same story." : "No answer from Samvadia, so the story may or may not have been sent. Press Send to Octopus again; it checks first and never sends it twice.");
+      }
+      sent(id, now.draft.slug);
+    } catch (cause) {
+      if (cause instanceof UploadAborted) return;
+      setError(readable(cause, "The story was not sent. Your draft is unchanged; retry Send to Octopus."));
+    } finally {
+      sendingLock.current = false;
+      setSending(false);
+    }
+  };
+
+  const dirty = dropped.length > 0 || rows.length > 0 || !!draft.slug || !!draft.story || !!draft.reporterId || !!draft.newName || !!draft.footagePath
+    || !!draft.visualType || !!draft.location || !!draft.category || draft.priority !== "normal";
+  const disabled = sending || !allowed;
+  // Every district the server has; the short list only for a backend without them
+  const listed = districts.length ? districts : LOCATIONS;
+  const places = !draft.location || listed.some((place) => place.code === draft.location) ? listed : [{ code: draft.location, name: draft.location }, ...listed];
+  const removing = rows.some((row) => row.removing);
+  const slugProblem = draft.slug ? slugError(draft.slug, draft.location) : null;
+  const districtMissing = needsDistrict && !filingDistrict && !noDistrict;
+
+  return (
+    <Box
+      component="section"
+      aria-label="New story"
+      onDragOver={(event) => { if (allowed && forPanel(event.dataTransfer.types)) { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; setDragging(true); } }}
+      onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false); }}
+      onDrop={(event) => {
+        setDragging(false);
+        if (!forPanel(event.dataTransfer.types)) return;
+        event.preventDefault();
+        const storyId = event.dataTransfer.getData(STORY_DRAG);
+        if (storyId) {
+          const item = items.find((candidate) => candidate.id === storyId);
+          if (item) addMessage(item); else setError("That message is no longer in the loaded news. Reload and try again.");
+        } else if (event.dataTransfer.files.length) addFiles(event.dataTransfer.files);
+      }}
+      sx={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0, backgroundColor: "background.paper", outline: dragging ? "2px solid" : "none", outlineColor: "primary.main", outlineOffset: -2 }}
+    >
+      <Box sx={{ display: "flex", alignItems: "center", gap: 1, minHeight: 65, px: 2, py: 1.25, borderBottom: "1px solid", borderColor: "divider", flexShrink: 0 }}>
+        {onBack && <IconButton onClick={onBack} aria-label={backLabel}><ArrowLeft size={18} /></IconButton>}
+        <Box><Typography sx={{ fontSize: "0.9375rem", fontWeight: 700 }}>New story</Typography><Typography sx={{ fontSize: "0.75rem", color: "text.secondary" }}>Drag a message here or press Add on it, or start typing.</Typography></Box>
+      </Box>
+
+      <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 2, py: 2, display: "flex", flexDirection: "column", gap: 1.75 }}>
+        {!allowed && <Box role="note" sx={{ p: 1.25, border: "1px solid", borderColor: "divider", borderRadius: "8px", color: "text.secondary", fontSize: "0.8125rem" }}>Your role can read Intake but cannot create or approve stories.</Box>}
+        {serverAttached && <Box role="status" sx={{ p: 1.25, border: "1px solid", borderColor: "warning.main", borderRadius: "8px", color: "warning.main", fontSize: "0.75rem" }}>Samvadia already has this story. Retry uses the same story; Discard only clears this editor and never deletes it.</Box>}
+        {(lost || changed) && <Box role="alert" sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1, p: 1.25, border: "1px solid", borderColor: "warning.main", borderRadius: "8px" }}>
+          <Typography sx={{ flex: "1 1 180px", fontSize: "0.75rem", color: "warning.main" }}>{lost ? "A story here is no longer waiting for review." : "Something changed in a story here after you added it."} What you typed yourself stays.</Typography>
+          <Button size="small" variant="outlined" onClick={showLatest}>Use latest</Button>
+        </Box>}
+
+        <TextField
+          fullWidth size="small" label="Slug" value={draft.slug} disabled={disabled} error={!!slugProblem}
+          onChange={(event) => { mark("slug"); patch({ slug: event.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, "_") }); }}
+          onBlur={() => { const clean = normaliseSlug(draft.slug); if (clean !== draft.slug) patch({ slug: clean }); }}
+          placeholder="Samvadia makes it when you send"
+          helperText={slugProblem ?? (draft.slug ? undefined : "Leave it empty and Samvadia makes it; you check it before it goes.")}
+          slotProps={{ input: { sx: { fontFamily: MONO, fontWeight: 600 }, endAdornment: <InputAdornment position="end"><Tooltip title={"Use Samvadia\u2019s slug"}><span><IconButton aria-label={"Use Samvadia\u2019s slug"} disabled={disabled} onClick={() => { setEdited((current) => new Set([...current].filter((field) => field !== "slug"))); patch({ slug: seen.current?.draft.slug ?? fillFromMessages(EMPTY_NEW_STORY, dropped, new Set()).slug }); }}><Sparkles size={17} /></IconButton></span></Tooltip></InputAdornment> } }}
+        />
+
+        <Box sx={{ position: "relative" }}>
+          <TextField
+            fullWidth multiline minRows={6} maxRows={14} size="small" label="Story" required value={draft.story} disabled={disabled}
+            onChange={(event) => { mark("story"); patch({ story: event.target.value }); }}
+            helperText={`${headlineFromStory(draft.story) ? "First line becomes the internal headline. " : ""}${draft.story.length.toLocaleString("en-IN")} / 20,000 · Text-only stories are valid; visuals alone are not.`}
+            slotProps={{ htmlInput: { maxLength: STORY_MAX }, input: { sx: { pr: 4.5 } } }}
+          />
+          {draft.story.trim() !== "" && <CopyTextButton text={draft.story} label="Copy story text" sx={{ position: "absolute", top: 6, right: 6 }} />}
+        </Box>
+
+        <Box sx={{ border: "1px solid", borderColor: "divider", borderRadius: "12px", p: 1.25 }}>
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1 }}>
+            <Typography sx={{ fontSize: "0.8125rem", fontWeight: 600, flex: 1 }}>Visuals</Typography>
+            <Button size="small" variant="outlined" startIcon={<FolderOpen size={14} />} disabled={disabled} onClick={() => setPicker(true)}>Select from FTP</Button>
+          </Box>
+          {dropped.length > 0 && <Typography sx={{ fontSize: "0.75rem", color: "text.secondary", mb: 1 }}>{dropped.length} {dropped.length === 1 ? "message" : "messages"} dropped · {visuals.files} {visuals.files === 1 ? "file" : "files"}</Typography>}
+          {shownTiles.length > 0 && (
+            <Box component="ul" aria-label="Dropped visuals" sx={{ listStyle: "none", m: 0, p: 0, mb: 1, display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(96px, 1fr))", gap: "6px" }}>
+              {shownTiles.map((entry, i) => (
+                <Box component="li" key={entry.file.id} sx={{ minWidth: 0 }}>
+                  <MediaTile file={entry.file} aspect="4 / 3" more={i === shownTiles.length - 1 ? moreTiles : 0} onOpen={() => setViewing(entry.file.id)} />
+                  <Typography aria-hidden noWrap title={entry.file.fileName} sx={{ mt: 0.25, px: 0.25, fontSize: "0.6875rem", lineHeight: 1.4, color: "text.secondary" }}>{entry.file.fileName}</Typography>
+                </Box>
+              ))}
+            </Box>
+          )}
+          {draft.footagePath && <Typography sx={{ fontFamily: MONO, fontSize: "0.6875rem", overflowWrap: "anywhere", mb: 1 }}>{draft.footagePath}</Typography>}
+          {edited.has("footagePath") && !draft.footagePath && <Typography role="note" sx={{ fontSize: "0.75rem", color: "warning.main", mb: 1 }}>Folder cleared. Samvadia searches once more when the story is sent and may find the same folder again; to be sure, select the right one.</Typography>}
+          {searchingFtp && <Typography role="status" sx={{ fontSize: "0.75rem", color: "text.secondary", mb: 0.75 }}>Looking for matching FTP visuals…</Typography>}
+          {!searchingFtp && suggestions.length > 0 && (
+            <Box sx={{ mb: 1 }}>
+              <Typography sx={{ fontSize: "0.75rem", fontWeight: 600, mb: 0.5 }}>Suggested from FTP</Typography>
+              {suggestions.map((hit) => <Button key={hit.path} size="small" disabled={disabled} onClick={() => { mark("footagePath"); patch({ footagePath: hit.path }); }} sx={{ display: "block", maxWidth: "100%", textTransform: "none", color: "text.primary", fontFamily: MONO, fontSize: "0.6875rem", overflowWrap: "anywhere" }}>{hit.name}</Button>)}
+            </Box>
+          )}
+          {!visuals.files && !draft.footagePath && !searchingFtp && !suggestions.length && <Typography sx={{ fontSize: "0.75rem", color: "text.secondary", mb: 1 }}>Dropped visuals and FTP matches appear here.</Typography>}
+          <Button size="small" startIcon={<Plus size={14} />} disabled={disabled} onClick={() => setUploading(true)} sx={{ color: "text.primary" }}>Attach local files</Button>
+          <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75, mt: rows.length ? 1 : 0 }}>
+            {rows.map((row) => <UploadRow key={row.key} row={row} disabled={disabled} onRetry={send} onRemove={() => void removeRow(row)} />)}
+          </Box>
+        </Box>
+
+        <ReporterPicker reporters={reporters} value={draft.reporterId} disabled={disabled} onReporter={(id) => { mark("reporter"); createdReporter.current = null; patch({ reporterId: id }); }} onName={(name) => { mark("reporter"); createdReporter.current = null; patch({ newName: name, ...(name ? { reporterId: "" } : {}) }); }} />
+        <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 1 }}>
+          <TextField select fullWidth size="small" label="Add Visual Type" value={draft.visualType} disabled={disabled} onChange={(event) => { mark("visualType"); patch({ visualType: event.target.value }); }}>
+            <MenuItem value="">Not set</MenuItem>
+            {VISUAL_TYPES.map((type) => <MenuItem key={type.value} value={type.value}>{type.label}</MenuItem>)}
+          </TextField>
+          <TextField select fullWidth size="small" label="Location" value={draft.location} disabled={disabled} onChange={(event) => { mark("location"); patch({ location: event.target.value }); }}>
+            <MenuItem value="">Not set</MenuItem>{places.map((place) => <MenuItem key={place.code} value={place.code}>{place.name}</MenuItem>)}
+          </TextField>
+          <TextField select fullWidth size="small" label="Category" value={draft.category} disabled={disabled} onChange={(event) => { mark("category"); patch({ category: event.target.value }); }}>
+            <MenuItem value="">Not set</MenuItem>{CATEGORIES.map((category) => <MenuItem key={category} value={category}>{category}</MenuItem>)}
+          </TextField>
+          <TextField select fullWidth size="small" label="Priority" value={draft.priority} disabled={disabled} onChange={(event) => { mark("priority"); patch({ priority: event.target.value as NewStoryDraftState["priority"] }); }}>
+            <MenuItem value="normal">Normal</MenuItem><MenuItem value="high">High</MenuItem><MenuItem value="breaking">Breaking</MenuItem>
+          </TextField>
+        </Box>
+
+        {needsDistrict && (
+          <Box sx={{ border: "1px solid", borderColor: "warning.main", borderRadius: "8px", p: 1.25 }}>
+            <Typography sx={{ fontSize: "0.8125rem", fontWeight: 600, mb: 1 }}>Octopus needs a filing district</Typography>
+            <TextField select fullWidth size="small" label="Filing district" value={filingDistrict} disabled={disabled || noDistrict} onChange={(event) => setFilingDistrict(event.target.value)}><MenuItem value="">Choose a district</MenuItem>{choices.map((district) => <MenuItem key={district.code} value={district.code}>{district.nameHi || district.name}</MenuItem>)}</TextField>
+            <Button size="small" disabled={disabled} onClick={() => { setNoDistrict((value) => !value); setFilingDistrict(""); }} sx={{ mt: 0.75, color: "text.primary" }}>{noDistrict ? "Choose a district instead" : "No district"}</Button>
+            {noDistrict && <Typography sx={{ fontSize: "0.75rem", color: "text.secondary" }}>Files will go to Vartamaan_DND.</Typography>}
+          </Box>
+        )}
+      </Box>
+
+      {/* Beside the buttons, not in the scrolling part: what Send says is always in view */}
+      {(check || error || mine || (waiting && !sending)) && <Box sx={{ display: "flex", flexDirection: "column", gap: 1, px: 2, pt: 1.5, flexShrink: 0, maxHeight: "40%", overflowY: "auto" }}>
+        {waiting && !sending && <Box role="status" sx={{ fontSize: "0.75rem", color: "text.secondary" }}>Waiting for this story’s files to finish downloading before it can be sent.</Box>}
+        {check && <Box role="status" sx={{ p: 1.25, border: "1px solid", borderColor: "warning.main", borderRadius: "8px", color: "warning.main", fontSize: "0.8125rem", fontWeight: 600 }}>{check}</Box>}
+        {error && <Box role="alert" sx={{ p: 1.25, border: "1px solid", borderColor: "error.main", borderRadius: "8px", color: "error.main", fontSize: "0.75rem", lineHeight: 1.45 }}>{error}</Box>}
+        {mine && <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1 }}>
+          <Typography sx={{ flex: "1 1 160px", fontSize: "0.75rem", color: "text.secondary" }}>Your own text is kept.</Typography>
+          <Button size="small" variant="outlined" disabled={disabled} onClick={() => { mark("story"); patch({ story: mine }); setMine(null); }}>Put my text back</Button>
+        </Box>}
+      </Box>}
+      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, px: 2, py: 1.5, borderTop: "1px solid", borderColor: "divider", flexShrink: 0 }}>
+        <Button color="error" variant="outlined" startIcon={<Trash2 size={15} />} disabled={!dirty || disabled} onClick={() => setConfirmDiscard(true)}>Discard</Button>
+        <Button variant="contained" disabled={disabled || !!sendProblem(draft) || !!slugProblem || lost || changed || waiting || removing || districtMissing} onClick={send} startIcon={sending ? <CircularProgress size={15} color="inherit" /> : <Upload size={15} />}>{sending ? "Sending…" : "Send to Octopus"}</Button>
+      </Box>
+
+      {picker && <FootagePickerDialog searchKey={slug || "new-story"} ownDistrict={draft.location} current={draft.footagePath} search={searchFootageNew} onClose={() => setPicker(false)} onSave={async (path) => { mark("footagePath"); patch({ footagePath: path }); setPicker(false); return null; }} intro="Choose existing footage for this draft. Nothing is copied or moved on FTP." />}
+      {uploading && <UploadDialog onAdd={addFiles} onClose={() => setUploading(false)} />}
+      <MediaViewer entries={visuals.entries} index={viewIndex < 0 ? null : viewIndex} onIndex={(n) => setViewing(visuals.entries[n]?.file.id ?? null)} onClose={() => setViewing(null)} />
+      {confirmDiscard && (
+        <Dialog open onClose={() => setConfirmDiscard(false)} fullWidth maxWidth="xs">
+          <DialogTitle>Discard this draft?</DialogTitle>
+          <DialogContent><DialogContentText>{serverAttached ? "Samvadia already has this story. This clears only the editor; it does not delete or undo the saved story." : "Your typed details, dropped messages and local files will be removed from this editor. Nothing has been sent to Octopus."}</DialogContentText></DialogContent>
+          <DialogActions><Button onClick={() => setConfirmDiscard(false)} sx={{ color: "text.primary" }}>Keep editing</Button><Button color="error" variant="contained" onClick={() => { setConfirmDiscard(false); discard(); }}>Discard draft</Button></DialogActions>
+        </Dialog>
+      )}
+    </Box>
+  );
+}

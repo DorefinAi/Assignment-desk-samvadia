@@ -1,15 +1,18 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
-import { Box, useMediaQuery, useTheme } from "@mui/material";
+// Intake: reporter list, chronological chat and an always-mounted New story editor. Wide screens show all
+// three; narrower screens switch one view at a time without unmounting the editor or losing its draft.
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Box, Typography, useMediaQuery, useTheme } from "@mui/material";
 import { useDesk } from "@/providers/DeskProvider";
-import { EmptyState } from "@/components/common/shared";
-import InboxList, { InboxTab, SourceFilter } from "@/components/inbox/InboxList";
-import SenderConversation from "@/components/inbox/SenderConversation";
-import { groupBySender, senderKey } from "@/components/inbox/senderGroups";
-import PaneDivider from "@/components/inbox/PaneDivider";
+import { activeSenderKey, groupBySender, senderKey } from "@/components/inbox/senderGroups";
+import InboxList, { InboxTab, SourceFilter, visibleGroups } from "@/components/inbox/InboxList";
 import { InboxStackedFilters, InboxTopBar, ListSearch } from "@/components/inbox/InboxToolbar";
+import SenderConversation from "@/components/inbox/SenderConversation";
 import { NewStoryProvider } from "@/components/inbox/NewStoryDialog";
+import NewStoryPanel from "@/components/inbox/NewStoryPanel";
+import { EmptyState } from "@/components/common/shared";
+import PaneDivider from "@/components/inbox/PaneDivider";
 
 const param = (name: string) => (typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get(name));
 /** ?item=<id> deep link from the overview */
@@ -22,112 +25,139 @@ const linkedSource = (): SourceFilter | null => {
   return s === "whatsapp" || s === "outlook" || s === "all" ? s : null;
 };
 
-const LIST_WIDTH_KEY = "desk_intake_list_width";
-const LIST_DEFAULT = 340;
-const LIST_MIN = 260;
-/** The open message or story keeps at least this much room */
-const DETAIL_MIN = 420;
+// Every area is resizable (owner, 22 Dec 2026). Widths are remembered per browser and re-fitted whenever the
+// window changes, so no area can be squeezed shut.
+const LIST_KEY = "desk_intake_list_width";
+const EDITOR_KEY = "desk_intake_editor_width";
+const DEFAULT_LIST_WIDTH = 350;
+const DEFAULT_EDITOR_WIDTH = 360;
+const LIST_MIN = 240;
+const EDITOR_MIN = 320;
+const CHAT_MIN = 360;
+const DIVIDER = 7;
+const fit = (width: number, min: number, max: number) => Math.round(Math.max(min, Math.min(width, Math.max(min, max))));
+const saved = (key: string, min: number, fallback: number) => {
+  try {
+    const value = Number(localStorage.getItem(key));
+    return value >= min ? value : fallback;
+  } catch {
+    return fallback;
+  }
+};
+const remember = (key: string, value: number | null) => {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, String(value));
+  } catch { /* storage is optional */ }
+};
+
+type MobileView = "list" | "chat" | "new";
 
 export default function InboxPage() {
   const { items } = useDesk();
   const theme = useTheme();
+  const wide = useMediaQuery(theme.breakpoints.up("lg"), { noSsr: true });
   const twoPane = useMediaQuery(theme.breakpoints.up("md"), { noSsr: true });
-
   const [tab, setTab] = useState<InboxTab>(() => (linkedItem() || linkedSource() ? "all" : "review"));
   const [source, setSource] = useState<SourceFilter>(() => linkedSource() ?? "all");
   const [query, setQuery] = useState(linkedQuery);
-  // Only a story the desk clicks (or a linked ?item=) is open. Nothing opens by itself: opening marks a story read,
-  // so an auto-opened newest story would clear its unread badge before anyone saw it (owner, 30 Nov 2026).
-  // The open sender's chat; a linked ?item= opens its sender once the list has it
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const [linked, setLinked] = useState<string | null>(linkedItem);
-  const [showDetail, setShowDetail] = useState(() => !!linkedItem());
-  // "Edit story" swaps the chat for that story's editor
-  const [editingId, setEditingId] = useState<string | null>(null);
-  useEffect(() => {
-    if (!linked) return;
-    const item = items.find((i) => i.id === linked);
-    if (!item) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- open the linked story's sender once it has loaded
-    setSelectedKey(senderKey(item));
-    setLinked(null);
-  }, [linked, items]);
-
-  // The chat list is as wide as the desk last dragged it
-  const [listWidth, setListWidth] = useState(LIST_DEFAULT);
-  const [room, setRoom] = useState(0);
+  const [selectedId, setSelectedId] = useState<string | null>(linkedItem);
+  const [mobileView, setMobileView] = useState<MobileView>(() => (linkedItem() ? "chat" : "list"));
+  const [incoming, setIncoming] = useState<{ id: string; n: number } | null>(null);
+  const [listPref, setListPref] = useState(() => saved(LIST_KEY, LIST_MIN, DEFAULT_LIST_WIDTH));
+  const [editorPref, setEditorPref] = useState(() => saved(EDITOR_KEY, EDITOR_MIN, DEFAULT_EDITOR_WIDTH));
+  const [paneWidth, setPaneWidth] = useState(() => (typeof window === "undefined" ? 1280 : window.innerWidth));
   const panes = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    try {
-      const saved = Number(localStorage.getItem(LIST_WIDTH_KEY));
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- restore the saved list width after hydration
-      if (saved >= LIST_MIN) setListWidth(saved);
-    } catch {
-      // Storage blocked; keep the default width
-    }
+  const [viewerPane, setViewerPane] = useState<HTMLDivElement | null>(null);
+
+  const groups = useMemo(() => visibleGroups(items, tab, source, query), [items, tab, source, query]);
+  const activeKey = activeSenderKey(items, selectedId, selectedKey);
+  const selected = activeKey ? (groupBySender(items.filter((item) => senderKey(item) === activeKey && (source === "all" || item.source === source)))[0] ?? null) : null;
+
+  // Nothing opens by itself: opening marks a story read, so an auto-opened newest story would clear its unread badge
+  // before anyone saw it (owner, 30 Nov 2026). A linked ?item= opens through activeSenderKey once it has loaded.
+
+  const openCreated = useCallback((id: string) => {
+    setSelectedId(id);
+    setMobileView("chat");
   }, []);
-  useEffect(() => {
-    const el = panes.current;
-    if (!el) return;
-    const observer = new ResizeObserver(([entry]) => setRoom(entry.contentRect.width));
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [twoPane]);
-  const listMax = Math.max(LIST_MIN, room - DETAIL_MIN);
-  const shownWidth = Math.min(listWidth, listMax);
-  const resizeList = (width: number) => {
-    setListWidth(width);
-    try {
-      localStorage.setItem(LIST_WIDTH_KEY, String(width));
-    } catch {
-      // Storage blocked; the width lasts for this visit only
-    }
-  };
-
-  // Every story from the open sender on that channel, whatever its review state, so a decided story stays in the chat
-  const selected = selectedKey ? (groupBySender(items.filter((i) => senderKey(i) === selectedKey))[0] ?? null) : null;
-
+  const openNew = useCallback(() => setMobileView("new"), []);
+  const addToNew = useCallback((id: string) => {
+    setIncoming((last) => ({ id, n: (last?.n ?? 0) + 1 }));
+    setMobileView("new");
+  }, []);
   const select = (key: string) => {
     setSelectedKey(key);
-    setEditingId(null);
-    setShowDetail(true);
+    setSelectedId(groups.find((group) => group.key === key)?.latest.id ?? null);
+    setMobileView("chat");
   };
 
-  // New story: open the story just made, as a ?item= link does (it is in the list already)
-  const openCreated = (id: string) => {
-    setLinked(id);
-    setEditingId(null);
-    setShowDetail(true);
-  };
+  useEffect(() => {
+    const element = panes.current;
+    if (!element) return;
+    setPaneWidth(element.clientWidth);
+    const observer = new ResizeObserver(() => setPaneWidth(element.clientWidth));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
 
-  // One row of filters above both panes on a computer; stacked on top of the list on a phone
-  const filterProps = { items, tab, onTab: setTab, source, onSource: setSource, query, onQuery: setQuery };
-  const list = <InboxList items={items} tab={tab} source={source} query={query} selectedKey={selectedKey} onSelect={select} header={twoPane ? <ListSearch query={query} onQuery={setQuery} /> : <InboxStackedFilters {...filterProps} />} />;
-  const detail = selected ? (
-    <SenderConversation key={selected.key} group={selected} onBack={twoPane ? undefined : () => setShowDetail(false)} editingId={editingId} onEditing={setEditingId} highlight={query} />
-  ) : (
-    <Box sx={{ height: "100%", display: "grid", placeItems: "center" }}>
-      <EmptyState title="Pick a chat" hint="Choose a reporter's WhatsApp or email on the left to see all their stories." />
-    </Box>
-  );
+  // The chat always keeps CHAT_MIN; the remembered widths are fitted into what is left.
+  const dividers = wide ? DIVIDER * 2 : DIVIDER;
+  const editorMax = paneWidth - dividers - CHAT_MIN - LIST_MIN;
+  const editorWidth = wide ? fit(editorPref, EDITOR_MIN, editorMax) : 0;
+  const listMax = paneWidth - dividers - CHAT_MIN - editorWidth;
+  const listWidth = fit(listPref, LIST_MIN, listMax);
+  const editorLimit = paneWidth - dividers - CHAT_MIN - listWidth;
+  const setList = (width: number) => { setListPref(width); remember(LIST_KEY, width); };
+  const setEditor = (width: number) => { setEditorPref(width); remember(EDITOR_KEY, width); };
+
+  const toolbarProps = { items, tab, onTab: setTab, source, onSource: setSource, query, onQuery: setQuery };
+  const chatVisible = wide || (twoPane && mobileView !== "new") || mobileView === "chat";
+  const editorVisible = wide || mobileView === "new";
 
   return (
-    // The New story dialog sits here, above both toolbars: crossing the md breakpoint swaps the toolbar, never the dialog
-    <NewStoryProvider onCreated={openCreated}>
-    {/* overflow hidden: the list's and chat's own scrollers do the scrolling. Without it the hidden screen-reader labels
-        (unread counts) stretched the desk area below the screen, and a scroll showed an empty grey page (3 Dec 2026) */}
-    <Box sx={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", minHeight: 0, overflow: "hidden" }}>
-      {twoPane && <InboxTopBar {...filterProps} />}
-      {twoPane ? (
-        <Box ref={panes} sx={{ flex: 1, minHeight: 0, display: "grid", gridTemplateColumns: `${shownWidth}px 7px minmax(0, 1fr)` }}>
-          <Box sx={{ minHeight: 0, minWidth: 0 }}>{list}</Box>
-          <PaneDivider value={shownWidth} min={LIST_MIN} max={listMax} onChange={resizeList} onReset={() => resizeList(LIST_DEFAULT)} />
-          <Box sx={{ minHeight: 0, minWidth: 0 }}>{detail}</Box>
+    <NewStoryProvider onOpen={openNew} onAdd={addToNew}>
+      <Box sx={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", minHeight: 0, overflow: "hidden" }}>
+        <Box sx={{ display: { xs: "none", md: "block" }, flexShrink: 0 }}><InboxTopBar {...toolbarProps} /></Box>
+        <Box
+          ref={panes}
+          sx={{
+            display: "grid",
+            gridTemplateColumns: twoPane
+              ? wide ? `${listWidth}px ${DIVIDER}px minmax(0, 1fr) ${DIVIDER}px ${editorWidth}px` : `${listWidth}px ${DIVIDER}px minmax(0, 1fr)`
+              : "minmax(0, 1fr)",
+            gridTemplateRows: "minmax(0, 1fr)",
+            flex: 1,
+            minHeight: 0,
+            overflow: "hidden",
+            "& > *": { minWidth: 0, minHeight: 0 },
+          }}
+        >
+          <Box sx={{ gridColumn: 1, gridRow: 1, display: twoPane || mobileView === "list" ? "block" : "none", height: "100%" }}>
+            <InboxList items={items} tab={tab} source={source} query={query} selectedKey={activeKey} onSelect={select} header={!twoPane ? <><InboxStackedFilters {...toolbarProps} /><ListSearch query={query} onQuery={setQuery} /></> : <ListSearch query={query} onQuery={setQuery} />} />
+          </Box>
+          {twoPane && (
+            <Box sx={{ gridColumn: 2, gridRow: 1, display: "grid" }}>
+              <PaneDivider label="Resize reporter list" value={listWidth} min={LIST_MIN} max={Math.max(LIST_MIN, listMax)} onChange={setList} onReset={() => { setListPref(DEFAULT_LIST_WIDTH); remember(LIST_KEY, null); }} />
+            </Box>
+          )}
+          <Box ref={setViewerPane} sx={{ gridColumn: twoPane ? 3 : 1, gridRow: 1, display: chatVisible ? "block" : "none", height: "100%" }}>
+            {selected ? <SenderConversation group={selected} visible={chatVisible} viewerContainer={viewerPane} highlight={query} onBack={!twoPane ? () => setMobileView("list") : undefined} /> : <EmptyState title="Choose a reporter" hint="Their WhatsApp messages and emails appear together here." />}
+          </Box>
+          {wide && (
+            <Box sx={{ gridColumn: 4, gridRow: 1, display: "grid" }}>
+              <PaneDivider invert label="Resize New story" value={editorWidth} min={EDITOR_MIN} max={Math.max(EDITOR_MIN, editorLimit)} onChange={setEditor} onReset={() => { setEditorPref(DEFAULT_EDITOR_WIDTH); remember(EDITOR_KEY, null); }} />
+            </Box>
+          )}
+          <Box sx={{ gridColumn: wide ? 5 : twoPane ? 3 : 1, gridRow: 1, display: editorVisible ? "block" : "none", height: "100%" }}>
+            <NewStoryPanel incoming={incoming} onCreated={openCreated} onBack={!wide ? () => setMobileView(twoPane ? "chat" : "list") : undefined} backLabel={twoPane && !wide ? "Back to messages" : "Back to reporters"} />
+          </Box>
         </Box>
-      ) : (
-        <Box sx={{ flex: 1, minHeight: 0, backgroundColor: showDetail && selected ? "background.default" : "background.paper" }}>{showDetail && selected ? detail : list}</Box>
-      )}
-    </Box>
+        {!twoPane && mobileView === "list" && (
+          <Typography sx={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>Choose a reporter to open the chat, or New story to open the editor.</Typography>
+        )}
+      </Box>
     </NewStoryProvider>
   );
 }

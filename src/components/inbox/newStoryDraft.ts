@@ -1,0 +1,124 @@
+import { IntakeItem, Priority, StoryDraft } from "@/types/desk";
+import { headlineFromStory, storyEdit } from "@/lib/storyEntry";
+import { keepEdits, proposedStory, sameStory, storedDraft } from "./selectionReview";
+
+export interface NewStoryDraftState {
+  slug: string;
+  story: string;
+  reporterId: string;
+  newName: string;
+  visualType: string;
+  location: string;
+  category: string;
+  priority: Priority;
+  footagePath: string | null;
+}
+
+export type EditedField = "slug" | "story" | "reporter" | "visualType" | "location" | "category" | "priority" | "footagePath";
+
+export const EMPTY_NEW_STORY: NewStoryDraftState = {
+  slug: "", story: "", reporterId: "", newName: "", visualType: "", location: "", category: "", priority: "normal", footagePath: null,
+};
+
+/** The panel after its messages changed: every field the desk has not edited is filled from all of them together, as
+ *  Samvadia's merge will make them. `added` is the one just dropped: when the text was edited, only its text is added. */
+export function fillFromMessages(current: NewStoryDraftState, items: IntakeItem[], edited: ReadonlySet<EditedField>, added?: IntakeItem): NewStoryDraftState {
+  if (!items.length) return current;
+  const whole = proposedStory(items);
+  // In time order, as the merge goes through them: with two folders, the earlier message's one is kept
+  const byTime = [...items].sort((a, b) => (Date.parse(a.receivedAt) || 0) - (Date.parse(b.receivedAt) || 0));
+  const first = (pick: (item: IntakeItem) => string | null | undefined) => pick(whole) || byTime.map(pick).find(Boolean) || "";
+  const keep = <T,>(field: EditedField, mine: T, next: T) => (edited.has(field) ? mine : next);
+  return {
+    ...current,
+    story: edited.has("story") ? (added ? [current.story.trimEnd(), proposedStory([added]).draft.body.trim()].filter(Boolean).join("\n\n") : current.story) : whole.draft.body,
+    slug: keep("slug", current.slug, first((i) => i.draft.slug)),
+    reporterId: keep("reporter", current.reporterId, first((i) => i.reporterId)),
+    visualType: keep("visualType", current.visualType, first((i) => i.visualType)),
+    location: keep("location", current.location, first((i) => i.draft.locationCode)),
+    category: keep("category", current.category, first((i) => i.draft.category)),
+    priority: keep("priority", current.priority, items.map((i) => i.draft.priority).sort((a, b) => RANK[b] - RANK[a])[0]),
+    footagePath: keep("footagePath", current.footagePath, first((i) => i.footage?.path) || null),
+  };
+}
+const RANK: Record<Priority, number> = { normal: 0, high: 1, breaking: 2 };
+
+/** What the story should be, on top of what Samvadia holds. An email's own subject stays its headline; only a headline
+ *  that was the old first line follows the new text. An empty slug is left for Samvadia to make. */
+export function wantedDraft(stored: StoryDraft, draft: NewStoryDraftState): StoryDraft {
+  const text = stored.body === draft.story ? {} : storyEdit(stored, draft.story);
+  const next = { ...stored, ...text, locationCode: draft.location || stored.locationCode, category: draft.category, priority: draft.priority, slug: draft.slug.trim() || stored.slug };
+  return next.headline.trim() ? next : { ...next, headline: headlineFromStory(draft.story) };
+}
+
+/** Why Send is not possible yet. A slug may be empty: Samvadia makes it, and the desk checks it before it goes. */
+export function sendProblem(draft: Pick<NewStoryDraftState, "story" | "reporterId" | "newName">): string | null {
+  if (!draft.story.trim()) return "Add Story text; visuals alone are not a story.";
+  if (!draft.reporterId && !draft.newName.trim()) return "Choose a reporter.";
+  return null;
+}
+
+/** The server's merge rule: one reporter on every story or, when none has a reporter, one number or address. */
+export function sameSender(items: IntakeItem[]): boolean {
+  const reporters = new Set(items.map((i) => i.reporterId ?? ""));
+  if (reporters.size > 1 || !reporters.has("")) return reporters.size === 1;
+  const contacts = new Set(items.map((i) => (i.sender.contact ?? "").trim().toLowerCase()));
+  return items.length === 1 || (contacts.size === 1 && !contacts.has(""));
+}
+
+/** Whether the server's copy still is what the desk is working on. `own` = files this panel uploaded since `known` was
+ *  read: those are expected, any other new file is someone else's. */
+export const unchanged = (known: IntakeItem, now: IntakeItem, own = 0) =>
+  now.attachments.length === known.attachments.length + own && sameStory({ ...known, attachments: now.attachments }, now);
+
+/** The story a merge should have made of these messages: the first one's details with every text. Without a slug of its
+ *  own, whatever Samvadia made is right. */
+export function mergedAs(items: IntakeItem[], now: IntakeItem): IntakeItem {
+  const pieces = storedDraft(items);
+  const { visualType, attachments, messages } = proposedStory(items);
+  return { ...now, visualType, attachments, messages, draft: { ...now.draft, ...pieces, body: pieces.body.trim() === now.draft.body.trim() ? now.draft.body : pieces.body,
+    headline: pieces.headline.trim() === now.draft.headline.trim() ? now.draft.headline : pieces.headline, slug: pieces.slug || now.draft.slug } };
+}
+
+/** The server's copy changed: show it, with the desk's edits kept except where the same field changed there too.
+ *  `mine` is the desk's own text when it is no longer the one shown, so it can be put back. */
+export function takeLatest(draft: NewStoryDraftState, known: IntakeItem, now: IntakeItem): { draft: NewStoryDraftState; mine: string | null } {
+  const next = keepEdits(known.draft, wantedDraft(known.draft, draft), now.draft);
+  const theirs = <T,>(mine: T, was: T, is: T) => (is !== was ? is : mine);
+  return {
+    draft: {
+      ...draft, story: next.body, slug: next.slug, location: next.locationCode, category: next.category, priority: next.priority,
+      reporterId: draft.reporterId === (known.reporterId ?? "") ? now.reporterId ?? "" : draft.reporterId,
+      visualType: theirs(draft.visualType, known.visualType ?? "", now.visualType ?? ""),
+      footagePath: theirs(draft.footagePath, known.footage?.path ?? null, now.footage?.path ?? null),
+    },
+    mine: draft.story !== known.draft.body && next.body !== draft.story ? draft.story : null,
+  };
+}
+
+/** The dropped messages are now `next` (some changed, some gone). What the desk set itself stays as in takeLatest;
+ *  everything else is filled again from the messages still here, so nothing of a removed one is left behind. */
+export function refill(draft: NewStoryDraftState, was: IntakeItem[], next: IntakeItem[], edited: ReadonlySet<EditedField>): { draft: NewStoryDraftState; mine: string | null } {
+  if (!next.length) return { draft: onlyTyped(draft, edited), mine: null };
+  const merged = takeLatest(draft, proposedStory(was), proposedStory(next));
+  const filled = fillFromMessages(draft, next, edited);
+  const own = <K extends keyof NewStoryDraftState>(field: EditedField, key: K) => (edited.has(field) ? merged.draft[key] : filled[key]);
+  return {
+    mine: merged.mine,
+    draft: {
+      slug: own("slug", "slug"), story: merged.draft.story, reporterId: own("reporter", "reporterId"), newName: draft.newName,
+      visualType: own("visualType", "visualType"), location: own("location", "location"), category: own("category", "category"),
+      priority: own("priority", "priority"), footagePath: own("footagePath", "footagePath"),
+    },
+  };
+}
+
+/** Everything the desk set itself, and nothing that came from messages that have left the panel */
+export function onlyTyped(draft: NewStoryDraftState, edited: ReadonlySet<EditedField>): NewStoryDraftState {
+  const keep = <K extends keyof NewStoryDraftState>(field: EditedField, key: K) => (edited.has(field) ? draft[key] : EMPTY_NEW_STORY[key]);
+  return {
+    slug: keep("slug", "slug"), story: keep("story", "story"), reporterId: keep("reporter", "reporterId"), newName: draft.newName,
+    visualType: keep("visualType", "visualType"), location: keep("location", "location"), category: keep("category", "category"),
+    priority: keep("priority", "priority"), footagePath: keep("footagePath", "footagePath"),
+  };
+}

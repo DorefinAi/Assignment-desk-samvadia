@@ -1,38 +1,50 @@
-// One row per sender per channel in the intake list. A sender is the matched reporter when the backend knows
-// them, else their phone number or email address. WhatsApp and Outlook from one person stay separate chats.
-import { IntakeItem, isMergedAway } from "@/types/desk";
+
+// One conversation per saved reporter across WhatsApp and Outlook. Unknown contacts stay separate by
+// channel: the frontend never guesses that a phone number and an email address belong together.
+import { IntakeItem, isMergedAway, Source } from "@/types/desk";
 
 export interface SenderGroup {
   key: string;
-  /** Their stories, newest first */
+  /** Their stories, newest first. */
   items: IntakeItem[];
   latest: IntakeItem;
   unread: number;
-  /** The newest list time (list_at) of its stories: where the chat sits in the list */
+  /** The newest list time (list_at) of its stories: where the chat sits in the list. */
   at: number;
+  /** Every channel Samvadia associates with this reporter, independent of the active source filter. */
+  sources: Source[];
 }
 
-export const senderKey = (i: IntakeItem) => `${i.source}:${(i.reporterId ? `r${i.reporterId}` : i.sender.contact || i.sender.name).trim().toLowerCase()}`;
+export const senderKey = (i: IntakeItem) => i.reporterId
+  ? `reporter:${i.reporterId.trim().toLowerCase()}`
+  : `${i.source}:${(i.sender.contact || i.sender.name).trim().toLowerCase()}`;
+
+/** Keep following the open story when a new reporter assignment moves it to that reporter's chat. */
+export function activeSenderKey(items: IntakeItem[], selectedId: string | null, selectedKey: string | null): string | null {
+  const followed = selectedId ? items.find((i) => i.id === selectedId) : null;
+  return followed ? senderKey(followed) : selectedKey;
+}
 
 const time = (iso: string) => new Date(iso).getTime() || 0;
+const SOURCE_ORDER: Source[] = ["whatsapp", "outlook", "portal", "desk"];
 
-/** Groups items (any order) by sender; groups come newest first, by their latest story */
+/** Groups items (any order) by reporter/contact; groups come newest first by their latest list time. */
 export function groupBySender(items: IntakeItem[]): SenderGroup[] {
   const map = new Map<string, IntakeItem[]>();
-  for (const i of items) {
-    // A story merged into another one lives inside its merge target, never as a card of its own
-    if (isMergedAway(i)) continue;
-    const k = senderKey(i);
-    const list = map.get(k);
-    if (list) list.push(i);
-    else map.set(k, [i]);
+  for (const item of items) {
+    // A story merged into another one lives inside its merge target, never as a card of its own.
+    if (isMergedAway(item)) continue;
+    const key = senderKey(item);
+    const list = map.get(key);
+    if (list) list.push(item);
+    else map.set(key, [item]);
   }
   const groups: SenderGroup[] = [];
   for (const [key, list] of map) {
-    // In the chat, stories keep the order they arrived in; the chat itself is placed by its newest list time
     list.sort((a, b) => time(b.receivedAt) - time(a.receivedAt));
-    const at = Math.max(...list.map((i) => time(i.listAt || i.receivedAt)));
-    groups.push({ key, items: list, latest: list[0], unread: list.reduce((n, i) => n + (i.unreadCount ?? 0), 0), at });
+    const at = Math.max(...list.map((item) => time(item.listAt || item.receivedAt)));
+    const sources = SOURCE_ORDER.filter((source) => list.some((item) => item.source === source));
+    groups.push({ key, items: list, latest: list[0], unread: list.reduce((n, item) => n + (item.unreadCount ?? 0), 0), at, sources });
   }
   return groups.sort((a, b) => b.at - a.at);
 }

@@ -32,6 +32,7 @@ export default function FtpPickerDialog({ item, onClose }: { item: IntakeItem; o
       search={search}
       onSave={(path) => setFootage(item.id, path)}
       onClose={onClose}
+      dayLabel={"Story\u2019s day"}
     />
   );
 }
@@ -51,9 +52,11 @@ interface FootagePickerDialogProps {
   onClose: () => void;
   /** Under the title */
   intro?: string;
+  /** Name of the narrowest date choice in Search; "Today" for a story not made yet */
+  dayLabel?: string;
 }
 
-export function FootagePickerDialog({ searchKey, ownDistrict, current, currentFile = null, search, onSave, onClose, intro = "Find the folder or file that holds this story\u2019s footage, then use it. The FTP is only read, never changed." }: FootagePickerDialogProps) {
+export function FootagePickerDialog({ searchKey, ownDistrict, current, currentFile = null, search, onSave, onClose, dayLabel, intro = "Find the folder or file that holds this story\u2019s footage, then use it. The FTP is only read, never changed." }: FootagePickerDialogProps) {
   const { browseFtp, districts } = useDesk();
   const districtFolder = districts.find((d) => d.code === ownDistrict)?.ftpFolder ?? null;
   // The saved footage may be a single file (picked from search): browse from the folder that holds it
@@ -123,7 +126,7 @@ export function FootagePickerDialog({ searchKey, ownDistrict, current, currentFi
         {/* Kept mounted while browsing: back on Search, the words and results are still there and the FTP is not asked again */}
         {searchOpened && (
           <Box hidden={mode !== "search"}>
-            <FootageSearchPane searchKey={searchKey} ownDistrict={ownDistrict} search={search} saving={saving} onUse={(next) => save(next)} onOpen={(next) => { go(next); setMode("browse"); }} />
+            <FootageSearchPane searchKey={searchKey} ownDistrict={ownDistrict} search={search} saving={saving} onUse={(next) => save(next)} onOpen={(next) => { go(next); setMode("browse"); }} dayLabel={dayLabel} />
           </Box>
         )}
         {mode === "browse" && (

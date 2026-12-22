@@ -1,5 +1,6 @@
 // The backend's item JSON (app/serialize.py item_out) and how it becomes the desk's IntakeItem.
 import { API_URL } from "./api";
+import { storyEntryProblem } from "./storyEntry";
 import { AiSuggestion, Attachment, AttachmentKind, DELIVERY_STATUSES, DeliveryStatus, DeskEvent, District, DownloadState, Footage, FOOTAGE_STATUSES, FootageFile, FootagePreviewState, FootageSearch, FootageStatus, FtpListing, IntakeItem, ITEM_KINDS, ItemKind, KindCounts, ParsedSlug, Priority, ReviewState, Source, Stage, ThreadMessage, BrainTags, TagSource, DistrictFlags, DistrictSuggestion, DistrictSuggestionSource, NewStoryInput } from "@/types/desk";
 
 export interface ApiReporter {
@@ -106,6 +107,7 @@ export interface ApiItem {
   body?: string;
   slug: string | null;
   slug_edited: boolean;
+  story_type?: string | null;
   category: string | null;
   priority: Priority;
   location_code: string | null;
@@ -488,6 +490,7 @@ export function toIntakeItem(item: ApiItem): IntakeItem {
     folderId: item.ftp_folder ? item.id : undefined,
     intakeNote: item.intake_note ?? undefined,
     reporterId: item.reporter?.id,
+    visualType: item.story_type ?? null,
     blind: item.blind,
     reporterSlug: item.reporter_slug ?? null,
     parsed: toParsed(item.parsed),
@@ -511,7 +514,7 @@ export function toIntakeItem(item: ApiItem): IntakeItem {
  *  what is already known about the story: keep the earlier copy's values for whatever was left out. */
 export function keepDetail(next: ApiItem, prev: ApiItem | undefined): ApiItem {
   if (!prev) return next;
-  return { ...next, body: next.body ?? prev.body, media: next.media ?? prev.media, messages: next.messages ?? prev.messages, desk_events: next.desk_events ?? prev.desk_events, brain_tags: next.brain_tags ?? prev.brain_tags,
+  return { ...next, story_type: next.story_type !== undefined ? next.story_type : prev.story_type, body: next.body ?? prev.body, media: next.media ?? prev.media, messages: next.messages ?? prev.messages, desk_events: next.desk_events ?? prev.desk_events, brain_tags: next.brain_tags ?? prev.brain_tags,
     // null is an answer ("no suggestion"); only a reply that leaves the field out keeps the earlier one
     district_suggestion: next.district_suggestion !== undefined ? next.district_suggestion : prev.district_suggestion,
     district_decided: next.district_decided ?? prev.district_decided,
@@ -536,4 +539,28 @@ export function newStoryBody(s: NewStoryInput) {
     slug: blank(s.slug),
     footage_path: blank(s.footagePath),
   };
+}
+
+
+/** Create is idempotent by client_id; types use the already-supported, versioned edit endpoint before uploads. */
+export async function createStoryItem(
+  input: NewStoryInput,
+  request: (path: string, options: { method: "POST" | "PATCH"; body: object }) => Promise<ApiItem | { item: ApiItem }>,
+  onSaved: (item: ApiItem) => void = () => {},
+): Promise<ApiItem> {
+  const problem = storyEntryProblem(input.visualType ?? "");
+  if (problem) throw new Error(problem);
+  const item = itemOf(await request("/desk/items", { method: "POST", body: newStoryBody(input) }));
+  onSaved(item);
+  if (!input.visualType || item.story_type === input.visualType) return item;
+  try {
+    const updated = itemOf(await request(`/desk/items/${item.id}`, {
+      method: "PATCH", body: { version: item.version, story_type: input.visualType },
+    }));
+    onSaved(updated);
+    if (updated.story_type !== input.visualType) throw new Error("Samvadia did not confirm the selected visual type.");
+    return updated;
+  } catch (err) {
+    throw new Error(`The story was created, but its visual type was not saved. Try again to finish the same story. ${err instanceof Error ? err.message : ""}`.trim());
+  }
 }

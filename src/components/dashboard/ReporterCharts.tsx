@@ -10,7 +10,7 @@ import { IntakeItem, Source } from "@/types/desk";
 import { EmptyState, Panel, SOURCE_META, timeAgo } from "@/components/common/shared";
 
 // The overview charts WhatsApp and Outlook; reports filed in the reporter app are not counted here yet
-type ChartSource = Exclude<Source, "portal">;
+type ChartSource = Exclude<Source, "portal" | "desk">;
 const SOURCES: ChartSource[] = ["whatsapp", "outlook"];
 const APPROVED = new Set(["filing", "filed", "published"]);
 
@@ -57,7 +57,7 @@ export function HourlyChart({ items, now, isToday }: { items: IntakeItem[]; now:
 
   const byHour = new Map<number, Record<ChartSource, number>>();
   for (const item of items) {
-    if (item.source === "portal") continue;
+    if (item.source === "portal" || item.source === "desk") continue;
     const h = new Date(item.receivedAt).getHours();
     const slot = byHour.get(h) ?? { whatsapp: 0, outlook: 0 };
     slot[item.source] += 1;
@@ -77,10 +77,9 @@ export function HourlyChart({ items, now, isToday }: { items: IntakeItem[]; now:
       title="When the news came in"
       hint={`${plural(items.length, "story", "stories")} from reporters · busiest at ${hourLabel(busiest.h)}`}
       action={<Legend />}
-      sx={{ height: "100%" }}
     >
-      {/* Fills the panel, so it matches the reporter list beside it */}
-      <Box sx={{ flex: 1, display: "flex", flexDirection: "column", px: 2, pt: 2.5, pb: 1.5, minHeight: 200 }}>
+      {/* Natural fixed height: expanding the reporter list beside it never stretches the graph. */}
+      <Box sx={{ display: "flex", flexDirection: "column", height: 232, px: 2, pt: 2.5, pb: 1.5 }}>
         <Box component="ol" aria-label="Reporter stories per hour" sx={{ flex: 1, listStyle: "none", m: 0, p: 0, display: "grid", gridTemplateColumns: `repeat(${columns.length}, minmax(0, 1fr))`, columnGap: 0.75 }}>
           {columns.map((c) => {
             const isNow = c.h === currentHour;
@@ -134,7 +133,7 @@ export function Leaderboard({ items, now, limit = 6 }: { items: IntakeItem[]; no
   const [expanded, setExpanded] = useState(false);
   const byName = new Map<string, Row>();
   for (const item of items) {
-    if (item.source === "portal") continue;
+    if (item.source === "portal" || item.source === "desk") continue;
     const row = byName.get(item.sender.name) ?? { name: item.sender.name, city: cityOf(item), whatsapp: 0, outlook: 0, approved: 0, lastAt: item.receivedAt };
     row[item.source] += 1;
     if (APPROVED.has(item.stage)) row.approved += 1;

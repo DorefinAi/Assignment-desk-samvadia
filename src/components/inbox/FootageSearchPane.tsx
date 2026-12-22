@@ -13,7 +13,8 @@ import { MONO } from "@/components/common/shared";
 import { megabytes } from "./footageMeta";
 
 const TYPING_PAUSE_MS = 500;
-const DAY_CHOICES = [1, 3, 7];
+// 0 is the day itself: today for a new story, the story's own day otherwise (owner, 22 Dec 2026: start on today)
+const DAY_CHOICES = [0, 1, 3, 7];
 
 interface FootageSearchPaneProps {
   /** Which story the search is for (its id, or "new"): a new one starts a fresh search */
@@ -26,11 +27,13 @@ interface FootageSearchPaneProps {
   onUse: (path: string) => void;
   /** Look inside a folder before choosing it */
   onOpen: (path: string) => void;
+  /** Name of the narrowest date choice */
+  dayLabel?: string;
 }
 
 type Result = { key: string; found?: FootageSearch; error?: string };
 
-export default function FootageSearchPane({ searchKey, ownDistrict, search: runSearch, saving, onUse, onOpen }: FootageSearchPaneProps) {
+export default function FootageSearchPane({ searchKey, ownDistrict, search: runSearch, saving, onUse, onOpen, dayLabel = "Today" }: FootageSearchPaneProps) {
   const { districts } = useDesk();
   const searchable = districts.filter((d) => d.ftpFolder);
   const own = ownDistrict;
@@ -142,7 +145,7 @@ export default function FootageSearchPane({ searchKey, ownDistrict, search: runS
         <TextField select size="small" label="Dates" value={days} onChange={(e) => setDays(Number(e.target.value))} sx={{ minWidth: 150 }}>
           {DAY_CHOICES.map((n) => (
             <MenuItem key={n} value={n}>
-              {n === 1 ? "1 day either side" : `${n} days either side`}
+              {n === 0 ? dayLabel : n === 1 ? "1 day either side" : `${n} days either side`}
             </MenuItem>
           ))}
         </TextField>

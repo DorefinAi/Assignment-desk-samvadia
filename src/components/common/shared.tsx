@@ -4,7 +4,7 @@
 // and listFrameSx come from the digital desk's BreakingDesk/shared.tsx.
 import React, { ReactNode } from "react";
 import { Box, Typography } from "@mui/material";
-import { FileText, Image as ImageIcon, LucideIcon, Mail, Mic, Smartphone, Video } from "lucide-react";
+import { FileText, Image as ImageIcon, LucideIcon, Mail, Mic, Smartphone, Video, PenLine } from "lucide-react";
 import { AttachmentKind, Priority, Source, Stage } from "@/types/desk";
 
 export const WhatsAppIcon: React.FC<{ size?: number; color?: string }> = ({ size = 16, color = "currentColor" }) => (
@@ -15,11 +15,14 @@ export const WhatsAppIcon: React.FC<{ size?: number; color?: string }> = ({ size
 
 const OutlookIcon: React.FC<{ size?: number; color?: string }> = ({ size = 16, color }) => <Mail size={size} color={color} aria-hidden />;
 const PortalIcon: React.FC<{ size?: number; color?: string }> = ({ size = 16, color }) => <Smartphone size={size} color={color} aria-hidden />;
+/** A story the desk typed itself (+ New story) */
+const DeskIcon: React.FC<{ size?: number; color?: string }> = ({ size = 16, color }) => <PenLine size={size} color={color} aria-hidden />;
 
 export const SOURCE_META: Record<Source, { label: string; color: string; Icon: React.FC<{ size?: number; color?: string }> }> = {
   whatsapp: { label: "WhatsApp", color: "#1A9E4B", Icon: WhatsAppIcon },
   outlook: { label: "Outlook", color: "#0F6CBD", Icon: OutlookIcon },
   portal: { label: "Reporter app", color: "#8B5CF6", Icon: PortalIcon },
+  desk: { label: "Desk", color: "#B45309", Icon: DeskIcon },
 };
 
 /** Square tile with the source glyph, used at the start of list rows. */

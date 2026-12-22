@@ -13,11 +13,15 @@ interface PaneDividerProps {
   max: number;
   onChange: (width: number) => void;
   onReset: () => void;
+  /** Spoken name; the chat list by default */
+  label?: string;
+  /** The pane it sizes is on its right: dragging left makes it wider */
+  invert?: boolean;
 }
 
 const STEP = 16;
 
-export default function PaneDivider({ value, min, max, onChange, onReset }: PaneDividerProps) {
+export default function PaneDivider({ value, min, max, onChange, onReset, label = "Resize the chat list", invert = false }: PaneDividerProps) {
   const c = useChatColors();
   const drag = useRef<{ x: number; width: number } | null>(null);
   const clamp = (w: number) => Math.round(Math.min(max, Math.max(min, w)));
@@ -26,7 +30,7 @@ export default function PaneDivider({ value, min, max, onChange, onReset }: Pane
     <Box
       role="separator"
       aria-orientation="vertical"
-      aria-label="Resize the chat list"
+      aria-label={label}
       aria-valuenow={value}
       aria-valuemin={min}
       aria-valuemax={max}
@@ -36,7 +40,7 @@ export default function PaneDivider({ value, min, max, onChange, onReset }: Pane
         e.currentTarget.setPointerCapture(e.pointerId);
         document.body.style.userSelect = "none";
       }}
-      onPointerMove={(e) => drag.current && onChange(clamp(drag.current.width + e.clientX - drag.current.x))}
+      onPointerMove={(e) => drag.current && onChange(clamp(drag.current.width + (invert ? -1 : 1) * (e.clientX - drag.current.x)))}
       onPointerUp={(e) => {
         drag.current = null;
         e.currentTarget.releasePointerCapture(e.pointerId);
@@ -44,8 +48,8 @@ export default function PaneDivider({ value, min, max, onChange, onReset }: Pane
       }}
       onDoubleClick={onReset}
       onKeyDown={(e) => {
-        if (e.key === "ArrowLeft") onChange(clamp(value - STEP));
-        else if (e.key === "ArrowRight") onChange(clamp(value + STEP));
+        if (e.key === "ArrowLeft") onChange(clamp(value + (invert ? STEP : -STEP)));
+        else if (e.key === "ArrowRight") onChange(clamp(value + (invert ? -STEP : STEP)));
         else if (e.key === "Home") onChange(min);
         else if (e.key === "End") onChange(max);
         else return;

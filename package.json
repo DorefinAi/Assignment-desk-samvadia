@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --import ./scripts/test-hooks.mjs --test src/lib/apiItems.test.ts src/lib/uploads.test.ts"
+    "test": "node --import ./scripts/test-hooks.mjs --test src/lib/apiItems.test.ts src/lib/uploads.test.ts src/components/inbox/selectionReview.test.ts src/components/inbox/newStoryDraft.test.ts src/components/inbox/senderGroups.test.ts"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",

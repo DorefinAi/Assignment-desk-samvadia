@@ -3,13 +3,14 @@
 // Media inside a chat bubble, WhatsApp style. Photos and videos form an album: 1 tile alone (landscape,
 // never a tall portrait), 2 side by side, 3 as two plus one wide, 4 or more as a 2x2 with "+N". Every box
 // has a fixed shape, so nothing moves while the thumbnails load. Everything else is a compact file row.
-import React from "react";
+import React, { useState } from "react";
 import { Box, ButtonBase, CircularProgress, Typography } from "@mui/material";
 import { CircleAlert, Play, RotateCcw } from "lucide-react";
 import { Attachment } from "@/types/desk";
 import { KIND_ICON } from "@/components/common/shared";
 import { ChatColors, useChatColors } from "./chatTheme";
 import { duration, fileExt, sizeLabel } from "./threadModel";
+import FileViewerDialog from "./FileViewerDialog";
 
 /** One album column; two columns and the gap make the album 343px wide */
 const TILE = 170;
@@ -36,12 +37,21 @@ function FileStatus({ file, c }: { file: Attachment; c: ChatColors }) {
   );
 }
 
-function FileRow({ file, c, onRetry }: { file: Attachment; c: ChatColors; onRetry?: (id: string) => void }) {
+function FileRow({ file, c, onRetry, onOpen }: { file: Attachment; c: ChatColors; onRetry?: (id: string) => void; onOpen: (file: Attachment) => void }) {
   const Icon = KIND_ICON[file.kind];
   const failed = file.state === "failed";
   const pdf = fileExt(file.fileName) === "PDF";
+  const openable = file.state === "downloaded";
   return (
     <Box component="li" sx={{ display: "flex", alignItems: "center", gap: 1.25, width: ALBUM_WIDTH, maxWidth: "100%", p: 1, borderRadius: "6px", backgroundColor: c.bubbleInset, outline: failed ? "1px solid" : "none", outlineColor: "error.main", outlineOffset: "-1px" }}>
+      {/* A file we hold opens in a pop-up; one still downloading or failed is only a row */}
+      <ButtonBase
+        component={openable ? "button" : "div"}
+        disabled={!openable}
+        onClick={openable ? () => onOpen(file) : undefined}
+        aria-label={openable ? `Open ${file.fileName}` : undefined}
+        sx={{ display: "flex", alignItems: "center", justifyContent: "flex-start", gap: 1.25, flex: 1, minWidth: 0, textAlign: "left", fontFamily: "inherit", color: "inherit", borderRadius: "4px", "&.Mui-disabled": { pointerEvents: "auto", cursor: "default" }, "&:hover .file-name": openable ? { textDecoration: "underline" } : undefined, "&.Mui-focusVisible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: 2 } }}
+      >
       {pdf && !failed ? (
         <Box aria-hidden sx={{ width: 32, height: 38, borderRadius: "3px", display: "grid", placeItems: "center", flexShrink: 0, backgroundColor: "#c5221f", color: "#fff", fontSize: "0.625rem", fontWeight: 700 }}>
           PDF
@@ -52,11 +62,12 @@ function FileRow({ file, c, onRetry }: { file: Attachment; c: ChatColors; onRetr
         </Box>
       )}
       <Box sx={{ minWidth: 0, flex: 1 }}>
-        <Typography title={file.fileName} noWrap sx={{ fontSize: "0.8125rem", fontWeight: 500, lineHeight: 1.4 }}>
+        <Typography className="file-name" title={file.fileName} noWrap sx={{ fontSize: "0.8125rem", fontWeight: 500, lineHeight: 1.4 }}>
           {file.fileName}
         </Typography>
         <FileStatus file={file} c={c} />
       </Box>
+      </ButtonBase>
       {failed && onRetry && (
         <ButtonBase
           onClick={() => onRetry(file.id)}
@@ -73,13 +84,17 @@ function FileRow({ file, c, onRetry }: { file: Attachment; c: ChatColors; onRetr
 /** Documents, audio, and media that is still downloading, failed or has no still */
 export function FileRows({ files, onRetry }: { files: Attachment[]; onRetry?: (id: string) => void }) {
   const c = useChatColors();
+  const [open, setOpen] = useState<Attachment | null>(null);
   if (files.length === 0) return null;
   return (
+    <>
     <Box component="ul" aria-label={files.length === 1 ? "1 file" : `${files.length} files`} sx={{ listStyle: "none", m: 0, p: 0, display: "flex", flexDirection: "column", gap: 0.5 }}>
       {files.map((file) => (
-        <FileRow key={file.id} file={file} c={c} onRetry={onRetry} />
+        <FileRow key={file.id} file={file} c={c} onRetry={onRetry} onOpen={setOpen} />
       ))}
     </Box>
+    {open && <FileViewerDialog file={open} onClose={() => setOpen(null)} />}
+    </>
   );
 }
 
@@ -156,25 +171,24 @@ export function MediaTile({ file, aspect, wide = false, more = 0, onOpen, label:
 }
 
 interface AlbumProps {
+  /** Smaller, even thumbnails inside a single story box. */
+  compact?: boolean;
   tiles: Attachment[];
   /** Opens the viewer on this tile; the tile gets focus back when the viewer closes */
   onOpen: (file: Attachment) => void;
-  /** Drawn over the album's bottom-right corner (the time, when there is no caption) */
-  overlay?: React.ReactNode;
 }
 
-export const Album = React.memo(function Album({ tiles, onOpen, overlay }: AlbumProps) {
+export const Album = React.memo(function Album({ tiles, onOpen, compact = false }: AlbumProps) {
   const shown = tiles.slice(0, 4);
   const more = tiles.length - shown.length;
   const photos = tiles.filter((t) => t.kind === "image").length;
   const videos = tiles.length - photos;
   const name = [photos && `${photos} ${photos === 1 ? "photo" : "photos"}`, videos && `${videos} ${videos === 1 ? "video" : "videos"}`].filter(Boolean).join(" and ");
   return (
-    <Box role="group" aria-label={name} sx={{ position: "relative", display: "grid", gridTemplateColumns: shown.length === 1 ? "1fr" : `repeat(2, minmax(0, ${TILE}px))`, gap: `${GAP}px`, width: ALBUM_WIDTH, maxWidth: "100%" }}>
+    <Box role="group" aria-label={name} sx={{ position: "relative", display: "grid", gridTemplateColumns: compact ? `repeat(${Math.min(shown.length, 2)}, minmax(0, 1fr))` : shown.length === 1 ? "1fr" : `repeat(2, minmax(0, ${TILE}px))`, gap: compact ? "3px" : `${GAP}px`, width: compact ? (shown.length === 1 ? 80 : 163) : ALBUM_WIDTH, maxWidth: "100%" }}>
       {shown.map((file, i) => (
-        <MediaTile key={file.id} file={file} aspect={tileAspect(shown.length, i, file)} wide={shown.length === 3 && i === 2} more={i === 3 ? more : 0} onOpen={() => onOpen(file)} />
+        <MediaTile key={file.id} file={file} aspect={compact ? "4 / 3" : tileAspect(shown.length, i, file)} wide={!compact && shown.length === 3 && i === 2} more={i === 3 ? more : 0} onOpen={() => onOpen(file)} />
       ))}
-      {overlay}
     </Box>
   );
 });

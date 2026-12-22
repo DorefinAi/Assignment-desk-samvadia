@@ -1,0 +1,155 @@
+// The New story panel's rules: how dropped messages fill it, and what Send may change
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { IntakeItem, StoryDraft } from "@/types/desk";
+import { EditedField, EMPTY_NEW_STORY, fillFromMessages, mergedAs, onlyTyped, refill, sameSender, sendProblem, takeLatest, unchanged, wantedDraft } from "./newStoryDraft";
+import { reviewPatch } from "./selectionReview";
+import { activeSenderKey, groupBySender } from "./senderGroups";
+
+const draft = (over: Partial<StoryDraft> = {}): StoryDraft => ({ headline: "Subject of the mail", body: "Two shops burnt.", category: "", locationCode: "SKR", priority: "normal", slug: "221226_SKR_FIRE_AV_RAM", slugEdited: false, ...over });
+const story = (id: string, at: string, over: Partial<StoryDraft> = {}, rest: Partial<IntakeItem> = {}) =>
+  ({ id, source: "whatsapp", sender: { name: "X", contact: "+911" }, receivedAt: at, stage: "new", rawText: "", attachments: [], messages: [], reporterId: "r1", draft: draft(over), ...rest }) as unknown as IntakeItem;
+const A = "2026-12-22T05:00:00Z";
+const B = "2026-12-22T05:10:00Z";
+const none = new Set<EditedField>();
+
+test("one dropped story, sent as it is, changes nothing: slug and email subject stay", () => {
+  const item = story("a", A);
+  const filled = fillFromMessages(EMPTY_NEW_STORY, [item], none, item);
+  assert.equal(filled.story, "Two shops burnt.");
+  assert.equal(filled.reporterId, "r1");
+  assert.deepEqual(reviewPatch(item.draft, wantedDraft(item.draft, filled)), {});
+});
+
+test("several dropped in any order: text in time order, as Samvadia's merge makes it", () => {
+  const late = story("b", B, { body: "Second." });
+  const early = story("a", A, { body: "First." });
+  assert.equal(fillFromMessages(EMPTY_NEW_STORY, [late, early], none, early).story, "First.\n\nSecond.");
+});
+
+test("a later drop never overwrites what the desk typed; new text is added at the end", () => {
+  const next = story("b", B, { body: "Second.", slug: "OTHER" });
+  const mine = { ...EMPTY_NEW_STORY, story: "Mine.", slug: "MY_SLUG", priority: "normal" as const };
+  const filled = fillFromMessages(mine, [story("a", A), next], new Set<EditedField>(["story", "slug", "priority"]), next);
+  assert.equal(filled.story, "Mine.\n\nSecond.");
+  assert.equal(filled.slug, "MY_SLUG");
+});
+
+test("an edited text keeps an email subject as the headline", () => {
+  assert.deepEqual(reviewPatch(draft(), wantedDraft(draft(), { ...EMPTY_NEW_STORY, story: "Three shops burnt.", slug: draft().slug, location: "SKR" })), { body: "Three shops burnt." });
+});
+
+test("an emptied slug or location is not saved as empty", () => {
+  assert.deepEqual(reviewPatch(draft(), wantedDraft(draft(), { ...EMPTY_NEW_STORY, story: draft().body })), {});
+});
+
+test("photos alone, or no reporter, cannot be sent; an empty slug can (Samvadia makes it)", () => {
+  assert.ok(sendProblem({ story: " ", reporterId: "r1", newName: "" }));
+  assert.ok(sendProblem({ story: "Text", reporterId: "", newName: "" }));
+  assert.equal(sendProblem({ story: "Text", reporterId: "r1", newName: "" }), null);
+});
+
+test("one reporter's WhatsApp and Outlook are one chat; unknown senders stay apart", () => {
+  const known = groupBySender([story("a", A), story("b", B, {}, { source: "outlook", sender: { name: "X", contact: "x@example.com" } as IntakeItem["sender"] })]);
+  assert.equal(known.length, 1);
+  assert.deepEqual(known[0].sources, ["whatsapp", "outlook"]);
+  const unknown = groupBySender([story("a", A, {}, { reporterId: undefined }), story("b", B, {}, { reporterId: undefined, source: "outlook" })]);
+  assert.equal(unknown.length, 2);
+});
+
+test("the open chat follows its story when a reporter is chosen", () => {
+  assert.equal(activeSenderKey([story("a", A)], "a", "whatsapp:+911"), "reporter:r1");
+});
+
+const shown = (over = {}) => ({ ...EMPTY_NEW_STORY, story: "Two shops burnt.", slug: draft().slug, location: "SKR", reporterId: "r1", ...over });
+
+test("a colleague's new text is shown, the desk's own text is kept aside, other edits stay", () => {
+  const now = story("a", A, { body: "Three shops burnt." });
+  const next = takeLatest(shown({ story: "Mine.", priority: "high" }), story("a", A), now);
+  assert.equal(next.draft.story, "Three shops burnt.");
+  assert.equal(next.draft.priority, "high");
+  assert.equal(next.mine, "Mine.");
+});
+
+test("a change elsewhere leaves the desk's text in place, with nothing set aside", () => {
+  const next = takeLatest(shown({ story: "Mine." }), story("a", A), story("a", A, { category: "Crime" }));
+  assert.equal(next.draft.story, "Mine.");
+  assert.equal(next.draft.category, "Crime");
+  assert.equal(next.mine, null);
+});
+
+test("the desk's own upload is not a change; a new message, text or decision is", () => {
+  const known = story("a", A);
+  const one = { ...known, attachments: [{}] as IntakeItem["attachments"] };
+  assert.ok(unchanged(known, one, 1));
+  assert.ok(!unchanged(known, one)); // someone else's file
+  assert.ok(!unchanged(known, { ...known, messages: [{}] as IntakeItem["messages"] }));
+  assert.ok(!unchanged(known, story("a", A, { body: "New." })));
+  assert.ok(!unchanged(known, { ...known, stage: "published" }));
+});
+
+test("stories of two reporters never go together; one reporter's two channels do", () => {
+  const mail = { source: "outlook", sender: { name: "X", contact: "x@example.com" } } as Partial<IntakeItem>;
+  assert.ok(sameSender([story("a", A), story("b", B, {}, mail)]));
+  assert.ok(!sameSender([story("a", A), story("b", B, {}, { ...mail, reporterId: "r2" })]));
+  assert.ok(sameSender([story("a", A, {}, { reporterId: undefined }), story("b", B, {}, { reporterId: undefined })]));
+});
+
+test("when the only message is decided elsewhere, what the desk typed stays", () => {
+  const left = onlyTyped(shown({ story: "Mine." }), new Set<EditedField>(["story"]));
+  assert.equal(left.story, "Mine.");
+  assert.equal(left.slug, "");
+});
+
+const folder = (path: string | null) => ({ footage: { status: "found", path, files: [], bytes: 0, checkedAt: null, waitUntil: null } }) as Partial<IntakeItem>;
+
+test("a folder or visual type someone else set is a change, and is shown", () => {
+  const known = story("a", A);
+  assert.ok(!unchanged(known, story("a", A, {}, folder("/Ajmer/x"))));
+  assert.ok(!unchanged(known, story("a", A, {}, { visualType: "PKG" })));
+  const next = takeLatest(shown({ visualType: "AV" }), story("a", A, {}, { visualType: "AV" }), story("a", A, {}, { visualType: "PKG", ...folder("/Ajmer/x") }));
+  assert.equal(next.draft.visualType, "PKG");
+  assert.equal(next.draft.footagePath, "/Ajmer/x");
+});
+
+test("a message that left takes its folder and details with it; what the desk chose stays", () => {
+  const a = story("a", A);
+  const b = story("b", B, { category: "Crime", body: "Second." }, { visualType: "PKG", ...folder("/Ajmer/b") });
+  const none = new Set<EditedField>();
+  const both = fillFromMessages(EMPTY_NEW_STORY, [a, b], none);
+  assert.equal(both.footagePath, "/Ajmer/b");
+  const left = refill(both, [a, b], [a], none);
+  assert.equal(left.draft.footagePath, null);
+  assert.equal(left.draft.visualType, "");
+  assert.equal(left.draft.story, a.draft.body);
+  assert.equal(left.mine, null);
+  const own = refill({ ...both, footagePath: "/Ajmer/mine" }, [a, b], [a], new Set<EditedField>(["footagePath"]));
+  assert.equal(own.draft.footagePath, "/Ajmer/mine");
+});
+
+test("a combined story is compared with the pieces: details changed on the way are caught, a slug it was given is not", () => {
+  const a = story("a", A, { body: "One." });
+  const b = story("b", B, { body: "Two." });
+  const made = story("a", A, { body: "One.\n\nTwo." });
+  assert.ok(unchanged(mergedAs([a, b], made), made));
+  const theirs = story("a", A, { body: "One.\n\nTwo.", category: "Crime" });
+  assert.ok(!unchanged(mergedAs([a, b], theirs), theirs));
+  const bare = story("a", A, { body: "One.", slug: "" });
+  assert.ok(unchanged(mergedAs([bare, b], made), made));
+});
+
+test("with two folders the panel shows the one the merge keeps, whatever order they were dropped in", () => {
+  const a = story("a", "2026-12-22T04:30:00Z");
+  const two = story("b", "2026-12-22T04:40:00Z", {}, folder("/Ajmer/two"));
+  const three = story("c", "2026-12-22T04:50:00Z", {}, folder("/Ajmer/three"));
+  assert.equal(fillFromMessages(EMPTY_NEW_STORY, [a, three, two], new Set()).footagePath, "/Ajmer/two");
+});
+
+test("a file or visual type that changed while combining is caught", () => {
+  const a = story("a", A, { body: "One." });
+  const b = story("b", B, { body: "Two." });
+  const made = story("a", A, { body: "One.\n\nTwo." });
+  assert.ok(!unchanged(mergedAs([a, b], { ...made, visualType: "PKG" }), { ...made, visualType: "PKG" }));
+  const more = { ...made, attachments: [{}] as IntakeItem["attachments"] };
+  assert.ok(!unchanged(mergedAs([a, b], more), more));
+});

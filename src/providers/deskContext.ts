@@ -25,6 +25,11 @@ export interface ReporterOption {
   slugCode: string;
 }
 
+export interface StoryCopy {
+  item: IntakeItem;
+  version: number;
+}
+
 export interface DeskContextValue {
   items: IntakeItem[];
   folders: FtpFolder[];
@@ -49,6 +54,14 @@ export interface DeskContextValue {
   dismissNotice: () => void;
   setUserRole: (userId: string, role: Role) => void;
   refresh: () => RefreshResult;
+  /** Save the popup's edits before Approve: only the fields given. `expected` is what the story must still hold; when it
+   *  holds something else, nothing is saved. Resolves to the story as saved, or null (the notice says why). */
+  /** The story as the server has it now, with its version; found even when the filters hide it. Throws with the reason. */
+  readStory: (id: string) => Promise<StoryCopy>;
+  /** Save on top of exactly that version: a story changed since is refused, never overwritten. Throws with the reason. */
+  saveStory: (id: string, version: number, patch: Partial<StoryDraft>, extra?: { reporterId?: string; visualType?: string | null }) => Promise<StoryCopy>;
+  /** Create and select a real reporter from an inline name. Throws when Samvadia did not save it. */
+  ensureReporter: (name: string) => Promise<ReporterOption>;
   updateDraft: (id: string, patch: Partial<StoryDraft>) => void;
   resetSlug: (id: string) => void;
   /** Build the slug of a story that has a reporter but no slug yet (rules + trained model); the editor asks once on open */
@@ -72,7 +85,8 @@ export interface DeskContextValue {
   /** Every district the desk can pick (GET /desk/locations, with Hindi names where known); null when they did not load */
   districtChoices: () => Promise<District[] | null>;
   /** tagsConfirmed: the desk ticked "Tags are right", so the decision carries a complete training label */
-  reject: (id: string, reason: string, note?: string, tagsConfirmed?: boolean) => void;
+  /** more: another reject follows at once, so the list is reloaded after that one instead */
+  reject: (id: string, reason: string, note?: string, tagsConfirmed?: boolean, more?: boolean) => Promise<boolean>;
   /** Change story tags and/or mark them right unchanged (each becomes "human"). Resolves to an error, or null. */
   setTags: (id: string, edit: TagEdit, confirm?: TagName[]) => Promise<TagSaveResult>;
   /** The backend's BRAIN_TAGS_UI_ENABLED: show the tag row and the Reject tick. False on demo data. */
@@ -93,6 +107,12 @@ export interface DeskContextValue {
   setFilters: (patch: Partial<InboxFilters>) => void;
   /** Items per kind for the current time window; null when the backend doesn't send it (selector hidden) */
   kindCounts: KindCounts | null;
+  /** Older stories are still arriving behind the newest ones (API only) */
+  historyLoading?: boolean;
+  /** Why the list is not complete: the older stories failed to load, or there are more than the desk reads; else null */
+  historyProblem?: "failed" | "too_many" | null;
+  /** Why the story list could not be read; null once it has been (API only) */
+  listError?: string | null;
   /** Districts for the filter and the folder picker; empty when the backend has none (filter hidden) */
   districts: District[];
   /** Run the footage matcher now */

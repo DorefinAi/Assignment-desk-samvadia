@@ -8,7 +8,7 @@ import { Box, Button, ListItemIcon, ListItemText, Menu, MenuItem, Snackbar, Typo
 import { Copy, ExternalLink, Mail, MailOpen } from "lucide-react";
 import { IntakeItem, Source } from "@/types/desk";
 import { useNow } from "@/hooks/useNow";
-import { EmptyState, timeAgo } from "@/components/common/shared";
+import { EmptyState, SOURCE_META, timeAgo } from "@/components/common/shared";
 import { useDesk } from "@/providers/DeskProvider";
 import ChatAvatar from "./ChatAvatar";
 import { groupBySender, SenderGroup } from "./senderGroups";
@@ -36,9 +36,14 @@ export function visibleItems(items: IntakeItem[], tab: InboxTab, source: SourceF
     .sort((a, b) => new Date(b.listAt || b.receivedAt).getTime() - new Date(a.listAt || a.receivedAt).getTime());
 }
 
-/** The list's rows: one per sender per channel, built from the visible stories, newest first */
+/** The list's rows: one per saved reporter, or per unknown contact and channel. Channel metadata comes
+ * from every loaded story so filtering to Outlook never hides a reporter's WhatsApp icon. */
 export function visibleGroups(items: IntakeItem[], tab: InboxTab, source: SourceFilter, query: string) {
-  return groupBySender(visibleItems(items, tab, source, query));
+  const channels = new Map(groupBySender(items).map((group) => [group.key, group.sources]));
+  return groupBySender(visibleItems(items, tab, source, query)).map((group) => ({
+    ...group,
+    sources: channels.get(group.key) ?? group.sources,
+  }));
 }
 
 /** The inbox link that opens on one story (the page reads ?item=) */
@@ -144,6 +149,12 @@ const Row = React.memo(function Row({ group, active, time, c, onSelect, onMenu }
           <Typography sx={{ fontSize: "1rem", fontWeight: unread ? 700 : 400, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             {item.sender.name}
           </Typography>
+          <Box component="span" sx={{ display: "inline-flex", alignItems: "center", gap: 0.375, flexShrink: 0 }}>
+            {group.sources.map((source) => {
+              const meta = SOURCE_META[source];
+              return <Box component="span" key={source} title={meta.label} sx={{ display: "inline-flex", color: meta.color }}><meta.Icon size={14} color={meta.color} /></Box>;
+            })}
+          </Box>
           {!item.reporterId && (
             <Box component="span" sx={{ flexShrink: 0, px: 0.75, height: 18, display: "inline-flex", alignItems: "center", borderRadius: "6px", border: "1px solid", borderColor: "divider", color: c.meta, fontSize: "0.6875rem", fontWeight: 600 }}>
               Unknown sender
@@ -185,8 +196,8 @@ interface MenuAt {
 export default function InboxList({ items, tab, source, query, selectedKey, onSelect, header }: InboxListProps) {
   const c = useChatColors();
   const now = useNow(30000);
-  const { filters, setFilters, markRead, markUnread } = useDesk();
-  const filtered = filters.range !== "any" || !!filters.district;
+  const { filters, setFilters, markRead, markUnread, historyLoading, historyProblem, listError } = useDesk();
+  const filtered = filters.range !== "any" || filters.kind !== "story" || !!filters.district;
   const [menu, setMenu] = useState<MenuAt | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -233,14 +244,18 @@ export default function InboxList({ items, tab, source, query, selectedKey, onSe
       {header}
 
       <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
-        {visible.length === 0 && (
+        {visible.length === 0 && listError && items.length === 0 ? (
+          <EmptyState title="Messages could not be loaded" hint={listError} />
+        ) : visible.length === 0 && historyLoading ? (
+          <EmptyState title="Loading messages…" hint="News for the selected date is arriving from Samvadia." />
+        ) : visible.length === 0 && (
           <EmptyState
-            title={q ? "Nothing matches that search" : filtered ? "Nothing in this time or district" : tab === "review" ? "All caught up" : "Nothing here yet"}
-            hint={q ? "Try the sender's name or a word from the message." : filtered ? "Widen the filter to see more." : tab === "review" ? "New WhatsApp messages and emails show up here." : "Stories move here once they are reviewed."}
+            title={q ? "Nothing matches that search" : filtered ? "Nothing matches these filters" : tab === "review" ? "All caught up" : "No news for this date"}
+            hint={q ? "Try the sender's name or a word from the message." : filtered ? "Clear the filters to see more." : tab === "review" ? "New WhatsApp messages and emails show up here." : "Stories move here once they are reviewed."}
             action={
               !q && filtered ? (
-                <Button variant="outlined" onClick={() => setFilters({ range: "today", district: null })} sx={{ borderColor: "divider", color: "text.primary" }}>
-                  Show any time, all districts
+                <Button variant="outlined" onClick={() => setFilters({ range: "today", customFrom: "", customTo: "", kind: "story", district: null })} sx={{ borderColor: "divider", color: "text.primary" }}>
+                  Clear filters
                 </Button>
               ) : undefined
             }
@@ -249,6 +264,16 @@ export default function InboxList({ items, tab, source, query, selectedKey, onSe
         {visible.map((group) => (
           <Row key={group.key} group={group} active={group.key === selectedKey} time={stamp(group.latest.receivedAt, now)} c={c} onSelect={selectRow} onMenu={openMenu} />
         ))}
+        {historyLoading && visible.length > 0 && (
+          <Box role="status" sx={{ px: 2, py: 1.5, textAlign: "center", color: "text.secondary", fontSize: "0.8125rem" }}>
+            Loading messages for this date…
+          </Box>
+        )}
+        {historyProblem && !historyLoading && (
+          <Box role="status" sx={{ px: 2, py: 1.5, textAlign: "center", color: "warning.main", fontSize: "0.8125rem" }}>
+            {historyProblem === "failed" ? "Older messages could not be loaded, so this list is not complete. Trying again by itself." : "Too many messages to show them all. Pick a shorter date range to see the older ones."}
+          </Box>
+        )}
       </Box>
 
       <Menu

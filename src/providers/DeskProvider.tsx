@@ -9,7 +9,8 @@ import { buildSlug, dayOf, LOCATIONS, relocateSlug, slugError, uniqueSlug } from
 import { Access, assignableRoles, canManageUser, Role, ROLE_META } from "@/lib/rbac";
 import { DeskUser, USERS } from "@/data/users";
 import { apiEnabled } from "@/lib/api";
-import { DeskContext, DeskContextValue, NoticeTone, RefreshResult } from "./deskContext";
+import { DeskContext, DeskContextValue, NoticeTone, RefreshResult, ReporterOption } from "./deskContext";
+import { reporterCode } from "@/lib/storyEntry";
 import ApiDeskProvider from "./ApiDeskProvider";
 
 export { useDesk } from "./deskContext";
@@ -57,7 +58,15 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
   const [state, setState] = useState<DeskState>(() => withDemoSuggestion(buildInitialState()));
   // Sample data has no kind, district or footage, so only the time filter does anything here
   const [filters, setFilterState] = useState<InboxFilters>(() => ({ ...DEFAULT_FILTERS, range: "today" }));
+  const [reporters, setReporters] = useState<ReporterOption[]>([]);
   const setFilters = useCallback((patch: Partial<InboxFilters>) => setFilterState((f) => ({ ...f, ...patch })), []);
+  const ensureReporter = useCallback(async (name: string): Promise<ReporterOption> => {
+    const clean = name.trim();
+    if (!clean) throw new Error("Enter a reporter name.");
+    const option = { id: uid("reporter"), name: clean, cityCode: "", slugCode: reporterCode(clean, reporters) };
+    setReporters((list) => [...list.filter((r) => r.id !== option.id), option]);
+    return option;
+  }, [reporters]);
   // A story merged into another one is kept (Un-merge brings it back) but never shown on its own
   const shownItems = useMemo(() => state.items.filter((i) => !isMergedAway(i) && matchesFilters(i, filters)), [state.items, filters]);
   // The signed-in user shows with the role they signed in as
@@ -268,7 +277,7 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
   );
 
   const reject = useCallback(
-    (id: string, reason: string, note?: string) => {
+    async (id: string, reason: string, note?: string): Promise<boolean> => {
       const why = note ? `${reason}: ${note}` : reason;
       // As the backend does: rejecting a merge target un-merges it first, so the stories it held go back to review
       const originals = beforeMerge.current.get(id);
@@ -281,6 +290,7 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
           "error"
         )
       );
+      return true;
     },
     [reviewer]
   );
@@ -403,7 +413,7 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
       role,
       access,
       users,
-      reporters: [],
+      reporters,
       live: false,
       notice: notice?.text ?? null,
       noticeTone: notice?.tone ?? "warning",
@@ -417,6 +427,20 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
       setUserRole,
       refresh,
       updateDraft,
+      ensureReporter,
+      readStory: async (id) => {
+        const item = itemsNow.current.find((i) => i.id === id);
+        if (!item) throw new Error("This story is no longer in the list.");
+        return { item, version: 1 };
+      },
+      saveStory: async (id, version, patch, extra) => {
+        const item = itemsNow.current.find((i) => i.id === id);
+        if (!item) throw new Error("This story is no longer in the list.");
+        const next = { ...item, draft: { ...item.draft, ...patch, ...(patch.slug !== undefined ? { slugEdited: true } : {}) }, ...(extra?.reporterId ? { reporterId: extra.reporterId } : {}) };
+        itemsNow.current = itemsNow.current.map((i) => i.id === id ? next : i);
+        setState((s) => patchItem(s, id, () => next));
+        return { item: next, version };
+      },
       resetSlug,
       generateSlug,
       applyAi,
@@ -447,7 +471,7 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
       markRead,
       markUnread,
     }),
-    [state, shownItems, notice, filters, setFilters, reviewer, role, access, users, setUserRole, refresh, updateDraft, resetSlug, generateSlug, applyAi, cycleAiHeadline, approve, merge, unmerge, setDistrict, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, markRead, markUnread]
+    [state, shownItems, notice, filters, setFilters, reporters, ensureReporter, reviewer, role, access, users, setUserRole, refresh, updateDraft, resetSlug, generateSlug, applyAi, cycleAiHeadline, approve, merge, unmerge, setDistrict, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, markRead, markUnread]
   );
 
   return <DeskContext.Provider value={value}>{children}</DeskContext.Provider>;

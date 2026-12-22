@@ -10,12 +10,17 @@ import { ReporterOption } from "@/providers/deskContext";
 import FieldSparkle from "./FieldSparkle";
 import SlugChoices from "./SlugChoices";
 import SlugMagic from "./SlugMagic";
+import ReporterPicker from "./ReporterPicker";
+import { HEADLINE_MAX, storyEdit } from "@/lib/storyEntry";
 
 interface StoryEditorProps {
   item: IntakeItem;
   folder?: FtpFolder;
   onChange: (patch: Partial<StoryDraft>) => void;
-  onResetSlug: () => void;
+  /** Put the automatic slug back; left out when there is nothing to put back */
+  onResetSlug?: () => void;
+  /** Said under the slug, e.g. that it will be made again for a new reporter */
+  slugNote?: string;
   /** Opening a story that has a reporter but no slug: build it (asked once per story) */
   onGenerateSlug?: () => void;
   onRenameFolder: () => void;
@@ -30,6 +35,8 @@ interface StoryEditorProps {
   /** Backend only: reporters to pick from, for a story from an unknown sender */
   reporters?: ReporterOption[];
   onReporter?: (reporterId: string) => void;
+  onName?: (name: string) => void;
+  compact?: boolean;
 }
 
 export const sectionTitleSx = { fontSize: "0.8125rem", fontWeight: 600, color: "text.primary", mb: 1 };
@@ -37,7 +44,7 @@ export const sectionTitleSx = { fontSize: "0.8125rem", fontWeight: 600, color: "
 // Room for the sparkle beside a dropdown's arrow
 const withSparkleSx = { "& .MuiInputAdornment-root": { mr: 2.5 } };
 
-export default function StoryEditor({ item, folder, onChange, onResetSlug, onGenerateSlug, onRenameFolder, readOnly = false, canSeeFtp = false, canRename = false, onAnotherHeadline, reporters = [], onReporter }: StoryEditorProps) {
+export default function StoryEditor({ item, folder, onChange, onResetSlug, onGenerateSlug, onRenameFolder, readOnly = false, canSeeFtp = false, canRename = false, onAnotherHeadline, reporters = [], onReporter, onName, compact = false, slugNote }: StoryEditorProps) {
   const { draft, ai } = item;
   const filed = !!folder;
   // The slug is made when the story is opened: a story with a reporter and no slug asks for one, once
@@ -49,11 +56,13 @@ export default function StoryEditor({ item, folder, onChange, onResetSlug, onGen
     onGenerateSlug();
   }, [wantsSlug, onGenerateSlug, item.id]);
   const slug = folder?.slug ?? draft.slug;
-  const error = filed ? null : slugError(draft.slug, draft.locationCode);
+  const error = filed || (slugNote && !draft.slug) ? null : slugError(draft.slug, draft.locationCode);
 
   // A sparkle in every field the desk can change: the AI's suggestion for that field alone
   const aiHeadline = ai.headlines[item.aiHeadlineIndex];
   const aiSlug = buildSlug(ai.locationCode, ai.keywords);
+  const story = draft.body;
+  const storySuggestion = ai.body;
   // No suggestions (no AI model yet, or a shadow-mode story): no sparkles at all
   const hasAi = ai.headlines.length > 0 && !item.blind;
   const sparkle = (show: boolean, node: React.ReactNode) => (show && hasAi && !readOnly ? { input: { endAdornment: node } } : undefined);
@@ -61,63 +70,64 @@ export default function StoryEditor({ item, folder, onChange, onResetSlug, onGen
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
       {/* The slug needs a reporter: for an unknown sender the desk picks one first */}
-      {onReporter && reporters.length > 0 && (
-        <TextField
-          select
-          size="small"
-          label="Reporter"
-          value={item.reporterId ?? ""}
-          onChange={(e) => onReporter(e.target.value)}
-          disabled={readOnly || filed}
-          error={!item.reporterId}
-          helperText={!item.reporterId ? "Unknown sender. Pick the reporter to build the slug." : undefined}
-        >
-          {reporters.map((r) => (
-            <MenuItem key={r.id} value={r.id}>
-              {r.name} · {r.cityCode}
-            </MenuItem>
-          ))}
-        </TextField>
+      {onReporter && (
+        <ReporterPicker key={item.id} reporters={reporters} value={item.reporterId ?? ""}
+          onReporter={onReporter} onName={onName} disabled={readOnly || filed} />
       )}
       <TextField
+        size="small"
         label="Headline"
+        required
         value={draft.headline}
         onChange={(e) => onChange({ headline: e.target.value })}
         fullWidth
-        multiline
-        maxRows={3}
         disabled={readOnly}
         error={!draft.headline.trim()}
-        helperText={!draft.headline.trim() ? "A headline is needed before approval." : undefined}
-        slotProps={sparkle(
-          !!aiHeadline,
-          <FieldSparkle
-            label="Headline"
-            suggestion={<Typography sx={{ fontWeight: 600, lineHeight: 1.5 }}>{aiHeadline}</Typography>}
-            inUse={draft.headline === aiHeadline}
-            onUse={() => onChange({ headline: aiHeadline })}
-            extra={
-              ai.headlines.length > 1 && onAnotherHeadline ? (
-                <Button size="small" onClick={onAnotherHeadline} startIcon={<Shuffle size={13} />} sx={{ minHeight: 30, color: "text.secondary" }}>
-                  Another ({item.aiHeadlineIndex + 1}/{ai.headlines.length})
-                </Button>
-              ) : undefined
-            }
-          />
-        )}
+        sx={withSparkleSx}
+        slotProps={{
+          htmlInput: { maxLength: HEADLINE_MAX },
+          ...sparkle(
+            !!aiHeadline,
+            <FieldSparkle
+              label="Headline"
+              suggestion={aiHeadline}
+              inUse={draft.headline === aiHeadline}
+              onUse={() => onChange({ headline: aiHeadline })}
+              extra={
+                ai.headlines.length > 1 && onAnotherHeadline ? (
+                  <Button size="small" onClick={onAnotherHeadline} startIcon={<Shuffle size={13} />} sx={{ minHeight: 30, color: "text.secondary" }}>
+                    Another ({item.aiHeadlineIndex + 1}/{ai.headlines.length})
+                  </Button>
+                ) : undefined
+              }
+            />
+          ),
+        }}
       />
       <TextField
-        label="Story text"
-        value={draft.body}
-        onChange={(e) => onChange({ body: e.target.value })}
+        label="Story"
+        required
+        value={story}
+        onChange={(e) => onChange(storyEdit(draft, e.target.value))}
         fullWidth
         multiline
-        minRows={8}
-        maxRows={18}
+        minRows={compact ? 4 : 8}
+        maxRows={compact ? 8 : 18}
         disabled={readOnly}
+        error={!story.trim()}
+        helperText={!story.trim() ? "Add story text before approval." : undefined}
         slotProps={{
           htmlInput: { style: { lineHeight: 1.65 } },
-          ...sparkle(!!ai.body, <FieldSparkle label="Story text" top suggestion={<Typography sx={{ fontSize: "0.8125rem", lineHeight: 1.65, whiteSpace: "pre-wrap" }}>{ai.body}</Typography>} inUse={draft.body === ai.body} onUse={() => onChange({ body: ai.body })} />),
+          ...sparkle(
+            !!storySuggestion,
+            <FieldSparkle
+              label="Story"
+              top
+              suggestion={<Typography sx={{ fontSize: "0.8125rem", lineHeight: 1.65, whiteSpace: "pre-wrap" }}>{storySuggestion}</Typography>}
+              inUse={story === storySuggestion}
+              onUse={() => onChange(storyEdit(draft, storySuggestion))}
+            />
+          ),
         }}
       />
 
@@ -148,6 +158,7 @@ export default function StoryEditor({ item, folder, onChange, onResetSlug, onGen
           disabled={readOnly}
           slotProps={sparkle(true, <FieldSparkle label="Category" suggestion={ai.category} inUse={draft.category === ai.category} onUse={() => onChange({ category: ai.category })} />)}
         >
+          <MenuItem value=""><Box component="span" sx={{ color: "text.secondary" }}>Not set</Box></MenuItem>
           {CATEGORIES.map((c) => (
             <MenuItem key={c} value={c}>
               {c}
@@ -181,7 +192,7 @@ export default function StoryEditor({ item, folder, onChange, onResetSlug, onGen
           onChange={(e) => onChange({ slug: e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, "_") })}
           onBlur={() => !filed && draft.slug !== normaliseSlug(draft.slug) && onChange({ slug: normaliseSlug(draft.slug) })}
           error={!!error}
-          helperText={error ?? (draft.slugEdited && !filed ? "Edited by you" : undefined)}
+          helperText={error ?? (slugNote ?? (draft.slugEdited && !filed ? "Edited by you" : undefined))}
           sx={{ flex: 1, minWidth: 0 }}
           slotProps={{
             htmlInput: { style: { fontFamily: MONO, fontWeight: 600 }, spellCheck: false },
@@ -196,22 +207,22 @@ export default function StoryEditor({ item, folder, onChange, onResetSlug, onGen
                   </Box>
                 }
                 inUse={draft.slug === aiSlug}
-                onUse={() => (draft.locationCode === ai.locationCode ? onResetSlug() : onChange({ slug: aiSlug }))}
+                onUse={() => (draft.locationCode === ai.locationCode ? onResetSlug?.() : onChange({ slug: aiSlug }))}
               />
             ),
           }}
         />
-        {!readOnly && !filed && item.reporterId && (
+        {!compact && !readOnly && !filed && item.reporterId && (
           <SlugMagic key={`${item.id}:${item.reporterId}`} itemId={item.id} slug={draft.slug} onPick={(next) => onChange({ slug: next })} />
         )}
-        {!readOnly && !filed && draft.slugEdited && (
+        {!readOnly && !filed && draft.slugEdited && onResetSlug && (
           <Button variant="text" onClick={onResetSlug} startIcon={<RotateCcw size={14} />} sx={{ height: 40, color: "text.primary", flexShrink: 0 }}>
             Automatic
           </Button>
         )}
       </Box>
 
-      {!readOnly && !filed && item.reporterId && (
+      {!compact && !readOnly && !filed && item.reporterId && (
         <SlugChoices key={`${item.id}:${item.reporterId}`} itemId={item.id} slug={draft.slug} onPick={(next) => onChange({ slug: next })} />
       )}
 

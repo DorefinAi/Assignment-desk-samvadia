@@ -8,7 +8,7 @@ import { Autocomplete, Box, Button, Dialog, DialogActions, DialogContent, Dialog
 import { CheckCheck, Tags } from "lucide-react";
 import { toIstIso } from "@/lib/ist";
 import { useDesk } from "@/providers/DeskProvider";
-import { BrainTags, EventChoice, IntakeItem, TAG_NAMES, TagChoices, TagEdit, TagSource } from "@/types/desk";
+import { BrainTags, EventChoice, IntakeItem, TAG_NAMES, TagChoices, TagEdit, TagSource, TagName, TagSaveResult } from "@/types/desk";
 
 // Visually hidden, read by screen readers
 const SR_ONLY = { position: "absolute", width: 1, height: 1, margin: "-1px", padding: 0, border: 0, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap" } as const;
@@ -16,7 +16,7 @@ const SR_ONLY = { position: "absolute", width: 1, height: 1, margin: "-1px", pad
 const ROW_BUTTON = { minHeight: 28, minWidth: 28, fontSize: "0.6875rem" } as const;
 
 const SOURCE_LABEL: Record<Exclude<TagSource, null>, string> = { rule: "rule", ai: "AI", human: "desk" };
-const SOURCE_COLOR: Record<Exclude<TagSource, null>, string> = { rule: "#64748B", ai: "#7C3AED", human: "#15803D" };
+const SOURCE_COLOR: Record<Exclude<TagSource, null>, string> = { rule: "text.secondary", ai: "text.secondary", human: "text.secondary" };
 
 function Tag({ label, value, source, extra }: { label: string; value: string | null; source: TagSource; extra?: string }) {
   return (
@@ -25,7 +25,7 @@ function Tag({ label, value, source, extra }: { label: string; value: string | n
       <Box component="span" sx={{ fontWeight: 600, color: value ? "text.primary" : "text.disabled", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>{value || "none"}</Box>
       {extra && <Box component="span" sx={{ color: "text.secondary" }}>{extra}</Box>}
       {source && (
-        <Box component="span" sx={{ color: SOURCE_COLOR[source], fontWeight: 600, fontSize: "0.625rem", textTransform: "uppercase" }}>
+        <Box component="span" sx={{ color: SOURCE_COLOR[source], fontWeight: 600, fontSize: "0.625rem",  }}>
           <Box component="span" sx={SR_ONLY}>set by </Box>
           {SOURCE_LABEL[source]}
         </Box>
@@ -34,23 +34,23 @@ function Tag({ label, value, source, extra }: { label: string; value: string | n
   );
 }
 
-export default function StoryTags({ item, tags, canEdit }: { item: IntakeItem; tags: BrainTags; canEdit: boolean }) {
+type LocalTagSave = (edit: TagEdit, confirm: TagName[]) => Promise<TagSaveResult>;
+export default function StoryTags({ item, tags, canEdit, onSave }: { item: IntakeItem; tags: BrainTags; canEdit: boolean; onSave?: LocalTagSave }) {
   const desk = useDesk();
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const reporter = item.sender.name;
 
   const confirmAll = async () => {
     setBusy(true);
-    setError((await desk.setTags(item.id, {}, [...TAG_NAMES])).error);
+    setError((await (onSave ? onSave({}, [...TAG_NAMES]) : desk.setTags(item.id, {}, [...TAG_NAMES]))).error);
     setBusy(false);
   };
 
   return (
     <Box role="group" aria-label="Story tags" sx={{ px: 1.5, py: 0.75, display: "flex", alignItems: "center", flexWrap: "wrap", gap: 0.5 }}>
       <Box role="list" sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 0.5, minWidth: 0 }}>
-      <Tag label="Reporter" value={tags.reporter.id ? reporter : null} source={tags.reporter.source} />
+
       <Tag label="District" value={tags.district.code} source={tags.district.source} extra={[tags.district.subLocation, tags.district.confidence && tags.district.confidence.toLowerCase()].filter(Boolean).join(" · ") || undefined} />
       <Tag label="Beat" value={tags.beat.value} source={tags.beat.source} />
       <Tag label="Event" value={tags.event.name} source={tags.event.source} />
@@ -76,6 +76,7 @@ export default function StoryTags({ item, tags, canEdit }: { item: IntakeItem; t
         <TagsDialog
           item={item}
           tags={tags}
+          onSave={onSave}
           onClose={(msg) => {
             setEditing(false);
             if (msg) setError(msg);
@@ -88,7 +89,7 @@ export default function StoryTags({ item, tags, canEdit }: { item: IntakeItem; t
 
 const NONE = "";
 
-function TagsDialog({ item, tags, onClose }: { item: IntakeItem; tags: BrainTags; onClose: (message?: string) => void }) {
+function TagsDialog({ item, tags, onClose, onSave }: { item: IntakeItem; tags: BrainTags; onClose: (message?: string) => void; onSave?: LocalTagSave }) {
   const { tagChoices, eventChoices, setTags, districts } = useDesk();
   // "loading" until /desk/meta answers; "failed" offers a retry. Save waits for the choices, so it never marks tags
   // checked that the desk could not change.
@@ -153,9 +154,10 @@ function TagsDialog({ item, tags, onClose }: { item: IntakeItem; tags: BrainTags
     } else if (known) {
       if (known !== tags.event.id) edit.event_id = known;
     } else edit.event_name = name; // a new event in this story's district
-    // Saving also confirms the tags left as they were: the desk has looked at all of them
+    // Only the tags changed here count as checked by the desk; "Tags right" confirms the rest (owner, 22 Dec 2026)
+    if (!Object.keys(edit).length) { onClose(); return; }
     setSaving(true);
-    const res = await setTags(item.id, edit, [...TAG_NAMES]);
+    const res = await (onSave ? onSave(edit, []) : setTags(item.id, edit));
     setSaving(false);
     // Someone else saved first: the story is reloaded; close so the next edit starts from their values
     if (res.stale) onClose(res.error ?? undefined);

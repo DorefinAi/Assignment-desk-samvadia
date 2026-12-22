@@ -9,18 +9,21 @@
 import React, { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApproveOutcome, CreateStoryResult, DEFAULT_FILTERS, NewStoryInput, District, DistrictChoice, DistrictFlags, FeedEntry, FetchRun, FootageSearch, FootageSearchQuery, FtpFolder, FtpListing, InboxFilters, IntakeItem, KindCounts, MergeOutcome, needsDecision, StoryDraft, TagChoices, TagEdit, TagName, TagSaveResult, EventChoice } from "@/types/desk";
 import { ACCESS_CHANGED, api, API_URL, ApiError, isForbidden } from "@/lib/api";
-import { ApiDistrict, ApiItem, ApiItemList, ApiMergeReply, ApiReporter, ApiUnmergeReply, districtNeeded, itemOf, keepDetail, listTime, MERGE_MAX, mergeRefusal, newStoryBody, rejectBody, toDistrict, toDistrictFlags, toFootageSearch, toFtpListing, toIntakeItem, toKindCounts } from "@/lib/apiItems";
+import { ApiDistrict, ApiItem, ApiItemList, ApiMergeReply, ApiReporter, ApiUnmergeReply, districtNeeded, itemOf, keepDetail, listTime, MERGE_MAX, mergeRefusal, createStoryItem, rejectBody, toDistrict, toDistrictFlags, toFootageSearch, toFtpListing, toIntakeItem, toKindCounts } from "@/lib/apiItems";
 import { matchesFilters, rangeWindow, toIstIso } from "@/lib/ist";
 import { dayOf } from "@/lib/slug";
 import { Access, can, canLoadStories, isRole, Role } from "@/lib/rbac";
 import { DeskUser } from "@/data/users";
-import { DeskContext, DeskContextValue, NoticeTone, ReporterOption } from "./deskContext";
+import { DeskContext, DeskContextValue, NoticeTone, ReporterOption, StoryCopy } from "./deskContext";
+import { addReporter, listReporters, Reporter } from "@/lib/apiReporters";
+import { reporterCode } from "@/lib/storyEntry";
 
 const SAVE_AFTER_MS = 700;
 const META_RETRIES = 4; // /desk/meta asked again after 5, 10, 20 and 40 s when it failed
 const META_RETRY_MS = 5000;
 type SaveResult = "ok" | "stale" | "error";
 const NO_ITEMS: IntakeItem[] = [];
+const reporterOption = (r: Reporter): ReporterOption => ({ id: r.id, name: r.name, cityCode: r.districtCode, slugCode: r.slugCode });
 const RELOAD_DEBOUNCE_MS = 400;
 const RELOAD_MAX_WAIT_MS = 2000;
 /** A read / unread the backend never answered stops overriding the server's count after this */
@@ -67,6 +70,12 @@ const isMergedRow = (r: ApiItem) => r.review_state === "merged" || !!r.merged_in
 /** Still the desk's to decide (the backend's UNDECIDED: pending, held, sent_back) and not merged away */
 const isUndecidedRow = (r: ApiItem) => !isMergedRow(r) && (r.review_state === "pending" || r.review_state === "held" || r.review_state === "sent_back");
 /** Carried stories (see load): at most this many are read again per batch, one batch at a time */
+/** Older history is read again this long after the last full pass, so a story another desk decided leaves */
+const HISTORY_REFRESH_MS = 5 * 60 * 1000;
+/** A history pass that failed is not started again before this */
+const HISTORY_RETRY_MS = 30 * 1000;
+/** The most older pages read in one pass; the list then says it is not complete */
+const HISTORY_PAGES = 50;
 const CARRY_BATCH = 5;
 /** A carried story is read again at most once in this long (the live stream can reload the list every 2 s) */
 const CARRY_RECHECK_MS = 5 * 60 * 1000;
@@ -102,6 +111,12 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
   const setNotice = useCallback((text: string | null, tone: NoticeTone = "warning") => setNoticeState(text ? { text, tone, id: ++noticeCount.current } : null), []);
   const [filters, setFilterState] = useState<InboxFilters>(() => ({ ...DEFAULT_FILTERS, range: "today" }));
   const [kindCounts, setKindCounts] = useState<KindCounts | null>(null);
+  /** True while the first pass over older stories is still arriving: the list on screen is not the whole answer yet */
+  const [historyLoading, setHistoryLoading] = useState(false);
+  /** Why the older stories on screen are not all of them */
+  const [historyProblem, setHistoryProblem] = useState<"failed" | "too_many" | null>(null);
+  /** Why the story list could not be read, while nothing newer has arrived */
+  const [listError, setListError] = useState<string | null>(null);
   const [districts, setDistricts] = useState<District[]>([]);
   const filtersRef = useRef(filters);
   /** The filters the last list load landed with: a reload with the same ones may keep stories across midnight */
@@ -249,37 +264,133 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     []
   );
 
+  // ─── Older history ─────────────────────────────────────────────────────────
+  /** The one history pass in flight, and how the last one for these filters ended */
+  const history = useRef<{ key: string; filters: InboxFilters | null; running: boolean; firstDone: boolean; doneAt: number; failedAt: number }>({ key: "", filters: null, running: false, firstDone: false, doneAt: 0, failedAt: 0 });
+
+  /** Pages older than the newest one, read one after another and shown as each arrives. A reload of the newest page
+   *  never restarts this (owner, 21 Dec 2026: with every date shown, a restart on each live update meant the list
+   *  never finished and stayed empty). Only one runs at a time; other filters or other access end it.
+   *  "before" is a millisecond past the oldest so far: stories received in that same second come again (and are
+   *  skipped by id) rather than falling between two pages; WhatsApp times are whole seconds (owner, 2 Dec 2026). */
+  const loadHistory = useCallback(
+    async (current: InboxFilters, key: string, query: string, head: ApiItem[], filterHere: boolean) => {
+      const h = history.current;
+      const now = Date.now();
+      if (h.key !== key || h.filters !== current) history.current = { key, filters: current, running: false, firstDone: false, doneAt: 0, failedAt: 0 };
+      const run = history.current;
+      if (run.running) return;
+      if (run.firstDone ? now - run.doneAt < HISTORY_REFRESH_MS : now - run.failedAt < HISTORY_RETRY_MS) return;
+      const mine = () => history.current === run && filtersRef.current === current;
+      run.running = true;
+      if (!run.firstDone) setHistoryLoading(true);
+      const headOldest = Math.min(...head.map((r) => new Date(listTime(r)).getTime()).filter(Number.isFinite));
+      const found = new Set(head.map((r) => r.id));
+      let complete = false;
+      const params = new URLSearchParams(query);
+      const from = Date.parse(params.get("from") ?? "");
+      const to = Date.parse(params.get("to") ?? "");
+      try {
+        let last = head;
+        let cursor = Infinity;
+        // Only a short page ends it (review F3): a full page of stories already seen still moves the cursor on
+        for (let n = 0; n < HISTORY_PAGES && last.length >= PAGE; n++) {
+          // The backend pages on list_at (received_at on an older backend). Times compared as numbers, never as text
+          // (review F4): the oldest on the whole page just read, plus 1 ms
+          const oldest = Math.min(...last.map((r) => new Date(listTime(r)).getTime()).filter(Number.isFinite));
+          if (!Number.isFinite(oldest)) break;
+          // 200+ stories in one millisecond would bring the same page back for ever: step past that millisecond
+          // instead (the backend has no tie-break cursor; stories beyond the 200 in that millisecond are not listed)
+          const next = oldest + 1 < cursor ? oldest + 1 : oldest;
+          if (next >= cursor) break;
+          cursor = next;
+          last = (await api<ApiItemList>(`/desk/items?${query}&before=${encodeURIComponent(new Date(cursor).toISOString())}`)).items;
+          if (!mine()) return;
+          const fresh: ApiItem[] = [];
+          for (const r of last) {
+            if (found.has(r.id)) continue;
+            if (isMergedRow(r) || absorbed.current.has(r.id)) continue;
+            found.add(r.id);
+            const at = new Date(listTime(r)).getTime();
+            if (filterHere && (at < from || at >= to)) continue; // no limit is NaN, which is never past
+            const prev = rawRef.current[r.id];
+            // A copy the desk already has and that is at least as new stays as it is
+            if (prev && prev.version >= r.version) continue;
+            fresh.push(keepDetail(r, prev));
+          }
+          if (fresh.length) {
+            fresh.forEach((r) => setVersion(r.id, r.version));
+            rawRef.current = { ...rawRef.current, ...Object.fromEntries(fresh.map((r) => [r.id, r])) };
+            setRaw(rawRef.current);
+            const byId = new Map(fresh.map((r) => [r.id, r]));
+            setItems((list) => {
+              const had = new Set<string>();
+              const out = list.map((i) => {
+                const r = byId.get(i.id);
+                if (!r) return i;
+                had.add(i.id);
+                return withLocalEdits(toIntakeItem(r), i);
+              });
+              for (const r of fresh) if (!had.has(r.id)) out.push(withLocalEdits(toIntakeItem(r), undefined));
+              itemsRef.current = out;
+              return out;
+            });
+          }
+          if (last.length < PAGE) complete = true;
+        }
+        // The whole answer is in: an older story on screen that it no longer holds (decided away, merged or deleted
+        // by someone else) leaves, unless the desk is typing in it or the carry-over is looking after it
+        if (complete && Number.isFinite(headOldest)) {
+          const gone = Object.values(rawRef.current)
+            .filter((r) => !found.has(r.id) && !lastGot.current.has(r.id) && !pending.current.has(r.id) && !carryChecked.current.has(r.id) && new Date(listTime(r)).getTime() <= headOldest)
+            .map((r) => r.id);
+          if (gone.length) drop(...gone);
+        }
+        run.firstDone = true;
+        run.doneAt = Date.now();
+        setHistoryProblem(complete ? null : "too_many");
+      } catch {
+        // The stories already shown stay and the list says it is not complete; a reload comes at least every half minute,
+        // and the first one after HISTORY_RETRY_MS starts the pass again
+        run.failedAt = Date.now();
+        if (mine()) setHistoryProblem("failed");
+      } finally {
+        run.running = false;
+        if (history.current === run) setHistoryLoading(false);
+      }
+    },
+    // drop only touches refs and state setters
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+
   const load = useCallback(async () => {
     const current = filtersRef.current;
     const seq = ++loadSeq.current;
     // None of the pages built from the story list: don't ask (the backend would refuse it)
     if (!storiesAllowed) return;
-    // The backend sends at most 200 a page; keep asking for older ones until a short page. "before" is a millisecond
-    // past the oldest so far: stories received in that same second come again (and are skipped by id) rather than
-    // falling between two pages; WhatsApp times are whole seconds. Nothing missed (owner, 2 Dec 2026).
+    // The newest page only (the backend sends at most 200): it is on screen as soon as it arrives. Older pages follow
+    // through loadHistory, which a reload does not restart.
     const query = itemsQuery(current, detailAllowed);
-    const res = await api<ApiItemList>(`/desk/items?${query}`);
-    const seen = new Set(res.items.map((r) => r.id));
-    let last = res.items;
-    let cursor = Infinity;
-    // Only a short page ends it (review F3): a full page of stories already seen still moves the cursor on
-    for (let n = 0; n < 50 && last.length >= PAGE; n++) {
-      // The backend pages on list_at (received_at on an older backend). Times compared as numbers, never as text
-      // (review F4): the oldest on the whole page just read, plus 1 ms
-      const oldest = Math.min(...last.map((r) => new Date(listTime(r)).getTime()).filter(Number.isFinite));
-      if (!Number.isFinite(oldest)) break;
-      // 200+ stories in one millisecond would bring the same page back for ever: step past that millisecond instead
-      // (the backend has no tie-break cursor; stories beyond the 200 in that one millisecond are not listed)
-      const next = oldest + 1 < cursor ? oldest + 1 : oldest;
-      if (next >= cursor) break;
-      cursor = next;
-      last = (await api<ApiItemList>(`/desk/items?${query}&before=${encodeURIComponent(new Date(cursor).toISOString())}`)).items;
-      if (seq !== loadSeq.current) return;
-      const page = last.filter((r) => !seen.has(r.id));
-      page.forEach((r) => seen.add(r.id));
-      res.items = res.items.concat(page);
+    // Cancel a history pass from other filters or the previous IST day before its next answer lands.
+    if (history.current.key !== query) {
+      history.current = { key: query, filters: current, running: false, firstDone: false, doneAt: 0, failedAt: 0 };
+      setHistoryLoading(false);
+      setHistoryProblem(null);
+    }
+    let res: ApiItemList;
+    try {
+      res = await api<ApiItemList>(`/desk/items?${query}`);
+    } catch (err) {
+      if (seq === loadSeq.current && !isForbidden(err)) setListError("Could not reach Samvadia. The list will try again by itself.");
+      throw err;
     }
     if (seq !== loadSeq.current) return;
+    setListError(null);
+    const head = res.items;
+    // A full page means older stories exist: those already on screen stay through this reload
+    const moreExists = head.length >= PAGE;
+    const headOldest = Math.min(...head.map((r) => new Date(listTime(r)).getTime()).filter(Number.isFinite));
     // Today means today (owner, 10 Dec 2026): when no WhatsApp story came in the list stays empty. The desk no longer
     // widens to the last 7 days by itself; the date filters are the only way to see earlier days.
     const counts = toKindCounts(res.kind_counts);
@@ -303,13 +414,18 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     const got = new Set(rows.map((r) => r.id));
     lastGot.current = got;
     got.forEach((id) => carryChecked.current.delete(id));
+    // Older than the newest page and already on screen for these same filters: history's, not this reload's, to judge
+    const older = new Map<string, ApiItem>();
+    if (moreExists && lastFilters.current === current && Number.isFinite(headOldest))
+      for (const r of Object.values(rawRef.current))
+        if (!got.has(r.id) && !isMergedRow(r) && !absorbed.current.has(r.id) && new Date(listTime(r)).getTime() <= headOldest) older.set(r.id, r);
     if (lastFilters.current === current && detailAllowed) {
       const now = Date.now();
       const due: string[] = [];
       const extra = new Map<string, ApiItem>();
       for (const i of itemsRef.current) {
         const was = rawRef.current[i.id];
-        if (!was || got.has(i.id) || absorbed.current.has(i.id) || isMergedRow(was)) continue;
+        if (!was || got.has(i.id) || older.has(i.id) || absorbed.current.has(i.id) || isMergedRow(was)) continue;
         if (!(needsDecision(i) || pending.current.has(i.id))) continue;
         const c = carryChecked.current.get(i.id);
         if (c && now - c.at < CARRY_RECHECK_MS) {
@@ -324,7 +440,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       // A merge target found through a piece merged elsewhere stays like the others
       for (const c of carryChecked.current.values())
         if (c.target && !got.has(c.target.id) && now - c.at < CARRY_RECHECK_MS) extra.set(c.target.id, rawRef.current[c.target.id] ?? c.target);
-      rows.push(...extra.values());
+      rows.push(...[...extra.values()].filter((r) => !older.has(r.id)));
       void checkCarried(due.slice(0, CARRY_BATCH), current);
     } else {
       // A different list (filters changed) or no single-story reads: nothing is carried
@@ -335,11 +451,25 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     // The backend hides merged stories from the list; one that still comes is never shown as a card of its own
     const kept = rows.filter((r) => !isMergedRow(r));
     kept.forEach((r) => setVersion(r.id, r.version));
-    rawRef.current = Object.fromEntries(kept.map((r) => [r.id, r]));
+    rawRef.current = Object.fromEntries([...kept, ...older.values()].map((r) => [r.id, r]));
     setRaw(rawRef.current);
-    const before = new Map(itemsRef.current.map((i) => [i.id, i]));
-    setItems(kept.map((r) => withLocalEdits(toIntakeItem(r), before.get(r.id), seq)));
-  }, [storiesAllowed, detailAllowed, checkCarried]);
+    // From the list as it is when this lands, so a change queued just before (a single story's reply) is not lost.
+    // Older stories keep the very objects on screen: thousands of them are not rebuilt on every live update.
+    setItems((list) => {
+      const before = new Map(list.map((i) => [i.id, i]));
+      const next = kept.map((r) => withLocalEdits(toIntakeItem(r), before.get(r.id), seq));
+      for (const r of older.values()) next.push(before.get(r.id) ?? withLocalEdits(toIntakeItem(r), undefined));
+      itemsRef.current = next;
+      return next;
+    });
+    if (moreExists) void loadHistory(current, query, query, head, !counts);
+    else {
+      // The newest page is the whole answer: nothing older to wait for
+      history.current = { key: query, filters: current, running: false, firstDone: true, doneAt: Date.now(), failedAt: 0 };
+      setHistoryLoading(false);
+      setHistoryProblem(null);
+    }
+  }, [storiesAllowed, detailAllowed, checkCarried, loadHistory]);
 
   /** Reporters for the picker, the fetch history and (admins) the user list. Each may fail on its own,
    *  and each is skipped when this person's pages wouldn't allow it. */
@@ -371,12 +501,37 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       clearTimeout(timer);
       timer = setTimeout(() => {
         firstAt = 0;
-        load().catch(() => undefined);
+        load().then(refreshOlder).catch(() => undefined);
       }, Math.max(0, Math.min(RELOAD_DEBOUNCE_MS, firstAt + RELOAD_MAX_WAIT_MS - now)));
+    };
+    // A reload brings the newest page only. A story on screen from an older page that an event names (another desk
+    // approved or rejected it) is read on its own, a few at a time, so it does not wait for the next history pass.
+    const moved = new Set<string>();
+    const refreshOlder = async () => {
+      const ids = [...moved].filter((id) => rawRef.current[id] && !lastGot.current.has(id)).slice(0, CARRY_BATCH);
+      if (!ids.length) moved.clear();
+      if (!detailAllowed) return;
+      for (const id of ids) {
+        moved.delete(id);
+        try {
+          merge((await api<{ item: ApiItem }>(`/desk/items/${id}`)).item);
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 404) drop(id);
+        }
+      }
+    };
+    const onEvent = (e: MessageEvent) => {
+      try {
+        const id = (JSON.parse(e.data) as { item_id?: string } | null)?.item_id;
+        if (id && rawRef.current[id] && !lastGot.current.has(id)) moved.add(id);
+      } catch {
+        // An event without a story: the reload is enough
+      }
+      reload();
     };
     // The live stream needs desk.view and a page; without them only the poll below runs (and skips what it may not read)
     const events = deskView ? new EventSource(`${API_URL}/events?app=desk`, { withCredentials: true }) : null;
-    EVENT_TYPES.forEach((type) => events?.addEventListener(type, reload));
+    EVENT_TYPES.forEach((type) => events?.addEventListener(type, onEvent));
     // Belt and braces: a reload every half minute in case the event stream drops
     const poll = setInterval(reload, 30000);
     return () => {
@@ -384,7 +539,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       clearInterval(poll);
       clearTimeout(timer);
     };
-  }, [load, loadLists, fail, deskView]);
+  }, [load, loadLists, fail, deskView, detailAllowed, merge, drop]);
 
   // The list itself: first load, and again whenever a filter changes
   useEffect(() => {
@@ -517,7 +672,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     (id: string, district?: DistrictChoice): Promise<ApproveOutcome> => queued(id, async () => {
       const body = !district ? undefined : "noDistrict" in district ? { no_district: true } : { district_code: district.code };
       try {
-        await flush(id);
+        if (await flush(id) !== "ok") return { status: "failed" };
         const res = await api<{ item: ApiItem }>(`/desk/items/${id}/approve`, { method: "POST", body });
         if (res.item?.media) merge(res.item);
         else await load();
@@ -741,18 +896,47 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
   const markRead = useCallback((id: string) => setUnread(id, true), [setUnread]);
   const markUnread = useCallback((id: string) => setUnread(id, false), [setUnread]);
   const reject = useCallback(
-    (id: string, reason: string, note?: string, tagsConfirmed?: boolean) => {
-      // The list is always read again after a reject (review D7): rejecting a merge target un-merges it first
-      // (backend), so the stories it held come back to review, and the target's own thread shrinks back, so it is
-      // read again in full too (review D3)
-      const target = (itemsRef.current.find((i) => i.id === id)?.mergedCount ?? 0) > 0;
-      const done = act(id, `/desk/items/${id}/reject`, { ...rejectBody(reason, note), ...(tagsConfirmed ? { tags_confirmed: true } : {}) });
-      void done
-        .then(() => (target ? reloadOne(id) : undefined))
-        .then(() => load())
-        .catch(() => undefined);
-    },
-    [act, load, reloadOne]
+    (id: string, reason: string, note?: string, tagsConfirmed?: boolean, more?: boolean): Promise<boolean> => queued(id, async () => {
+      try {
+        if (await flush(id) !== "ok") return false;
+        const res = await api<{ item: ApiItem }>(`/desk/items/${id}/reject`, { method: "POST", body: { ...rejectBody(reason, note), ...(tagsConfirmed ? { tags_confirmed: true } : {}) } });
+        await takeStory(id, res.item);
+        if (!more) await load().catch(() => undefined);
+        return true;
+      } catch (err) {
+        fail(err);
+        if (!more) await load().catch(() => undefined);
+        return false;
+      }
+    }),
+    [queued, flush, takeStory, load, fail]
+  );
+
+  // Unlike autosave, popup confirmation must know the edit was accepted before approval.
+  /** A server copy for the New story panel. The list takes it only when it already shows the story: the filters decide
+   *  what is listed, not this read. */
+  const takeCopy = useCallback((reply: ApiItem): StoryCopy => {
+    if (rawRef.current[reply.id]) merge(reply);
+    else if (!isMergedRow(reply)) setVersion(reply.id, reply.version);
+    return { item: toIntakeItem(reply), version: reply.version };
+  }, [merge]);
+  const readStory = useCallback(
+    (id: string): Promise<StoryCopy> => queued(id, async () => {
+      if (await flush(id) !== "ok") throw new Error("An earlier edit of this story was not saved. Check it, then try again.");
+      return takeCopy(itemOf(await api<ApiItem | { item: ApiItem }>(`/desk/items/${id}`)));
+    }), [queued, flush, takeCopy]
+  );
+  const saveStory = useCallback(
+    (id: string, version: number, patch: Partial<StoryDraft>, extra: { reporterId?: string; visualType?: string | null } = {}): Promise<StoryCopy> => queued(id, async () => {
+      const body: Record<string, unknown> = { version };
+      for (const [field, value] of Object.entries(patch)) {
+        const name = PATCH_FIELD[field as DraftField];
+        if (name) body[name] = field === "category" ? value || null : value;
+      }
+      if (extra.reporterId) body.reporter_id = extra.reporterId;
+      if (extra.visualType !== undefined) body.story_type = extra.visualType || null;
+      return takeCopy(itemOf(await api<ApiItem | { item: ApiItem }>(`/desk/items/${id}`, { method: "PATCH", body })));
+    }), [queued, takeCopy]
   );
 
   /** Story tags (brain phase 1): the same PATCH as the draft, so a stale version is refused (409) and reloaded. */
@@ -965,15 +1149,43 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     return toFootageSearch(raw);
   }, []);
 
+  /** Inline + Add Name: save a real reporter, then let the form use its returned ID. */
+  const ensureReporter = useCallback(async (name: string): Promise<ReporterOption> => {
+    const clean = name.trim();
+    if (!clean) throw new Error("Enter a reporter name.");
+    const slugCode = reporterCode(clean, reporters);
+    const remember = (option: ReporterOption) => {
+      setReporters((list) => [...list.filter((r) => r.id !== option.id), option]);
+      return option;
+    };
+    try {
+      const saved = await addReporter({ name: clean, slugCode, districtCode: "", emails: [], phones: [], active: true }, null);
+      return remember(reporterOption(saved));
+    } catch (err) {
+      // If the response was lost, the reporter may already exist. Reload before allowing another attempt.
+      try {
+        const latest = await listReporters();
+        const options = latest.map(reporterOption);
+        setReporters(options);
+        const found = options.find((r) => r.slugCode.toUpperCase() === slugCode && r.name.trim().toLocaleLowerCase() === clean.toLocaleLowerCase());
+        if (found) return found;
+      } catch {
+        // Keep the original creation error; it is the action the editor needs to retry.
+      }
+      fail(err);
+      throw err;
+    }
+  }, [reporters, fail]);
+
   /** POST /desk/items (New story). The reply is the full story; it joins the list at once, so the inbox can open it. */
   const createStory = useCallback(
     async (input: NewStoryInput): Promise<CreateStoryResult> => {
+      let made: string | undefined;
       try {
-        const item = itemOf(await api<ApiItem | { item: ApiItem }>("/desk/items", { method: "POST", body: newStoryBody(input) }));
-        merge(item);
+        const item = await createStoryItem(input, (path, options) => api<ApiItem | { item: ApiItem }>(path, options), (saved) => { made = saved.id; merge(saved); });
         return { ok: true, id: item.id };
       } catch (err) {
-        return { ok: false, error: isForbidden(err) ? ACCESS_CHANGED : err instanceof Error ? err.message : "Could not create the story. Try again." };
+        return { ok: false, id: made, error: isForbidden(err) ? ACCESS_CHANGED : err instanceof Error ? err.message : "Could not create the story. Try again." };
       }
     },
     [merge]
@@ -1029,6 +1241,9 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       setUserRole,
       refresh,
       updateDraft,
+      readStory,
+      saveStory,
+      ensureReporter,
       resetSlug,
       generateSlug,
       setReporter: (id, reporterId) => void setReporter(id, reporterId),
@@ -1054,6 +1269,9 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       filters,
       setFilters,
       kindCounts: storiesAllowed ? kindCounts : null,
+      historyLoading: storiesAllowed && historyLoading,
+      historyProblem: storiesAllowed ? historyProblem : null,
+      listError: storiesAllowed ? listError : null,
       districts,
       recheckFootage,
       markRead,
@@ -1065,7 +1283,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       createStory,
       announce,
     }),
-    [shownItems, folders, feed, runs, reviewer, role, access, users, reporters, notice, setNotice, setUserRole, refresh, updateDraft, resetSlug, generateSlug, setReporter, setTags, tagChoices, eventChoices, tagsUi, approve, mergeStories, unmergeStory, districtFlags, setDistrict, districtChoices, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, filters, setFilters, kindCounts, storiesAllowed, districts, recheckFootage, setFootage, browseFtp, searchFootage, searchFootageNew, createStory, announce, markRead, markUnread]
+    [shownItems, folders, feed, runs, reviewer, role, access, users, reporters, notice, setNotice, setUserRole, refresh, updateDraft, readStory, saveStory, ensureReporter, resetSlug, generateSlug, setReporter, setTags, tagChoices, eventChoices, tagsUi, approve, mergeStories, unmergeStory, districtFlags, setDistrict, districtChoices, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, filters, setFilters, kindCounts, historyLoading, historyProblem, listError, storiesAllowed, districts, recheckFootage, setFootage, browseFtp, searchFootage, searchFootageNew, createStory, announce, markRead, markUnread]
   );
 
   return <DeskContext.Provider value={value}>{children}</DeskContext.Provider>;
