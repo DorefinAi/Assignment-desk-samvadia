@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { IntakeItem, StoryDraft } from "@/types/desk";
-import { EditedField, EMPTY_NEW_STORY, fillFromMessages, mergedAs, onlyTyped, refill, sameSender, sendProblem, takeLatest, unchanged, wantedDraft } from "./newStoryDraft";
+import { EditedField, EMPTY_NEW_STORY, fillFromMessages, mergedAs, onlyTyped, refill, sameSender, sendProblem, slugOutdated, slugText, takeLatest, unchanged, wantedDraft } from "./newStoryDraft";
 import { reviewPatch } from "./selectionReview";
 import { activeSenderKey, groupBySender } from "./senderGroups";
 
@@ -43,10 +43,11 @@ test("an emptied slug or location is not saved as empty", () => {
   assert.deepEqual(reviewPatch(draft(), wantedDraft(draft(), { ...EMPTY_NEW_STORY, story: draft().body })), {});
 });
 
-test("photos alone, or no reporter, cannot be sent; an empty slug can (Samvadia makes it)", () => {
-  assert.ok(sendProblem({ story: " ", reporterId: "r1", newName: "" }));
-  assert.ok(sendProblem({ story: "Text", reporterId: "", newName: "" }));
-  assert.equal(sendProblem({ story: "Text", reporterId: "r1", newName: "" }), null);
+test("photos alone, no reporter or no slug cannot be sent", () => {
+  assert.ok(sendProblem({ story: " ", reporterId: "r1", newName: "", slug: "S" }));
+  assert.ok(sendProblem({ story: "Text", reporterId: "", newName: "", slug: "S" }));
+  assert.match(sendProblem({ story: "Text", reporterId: "r1", newName: "", slug: " " }) ?? "", /Generate/);
+  assert.equal(sendProblem({ story: "Text", reporterId: "r1", newName: "", slug: "S" }), null);
 });
 
 test("one reporter's WhatsApp and Outlook are one chat; unknown senders stay apart", () => {
@@ -152,4 +153,21 @@ test("a file or visual type that changed while combining is caught", () => {
   assert.ok(!unchanged(mergedAs([a, b], { ...made, visualType: "PKG" }), { ...made, visualType: "PKG" }));
   const more = { ...made, attachments: [{}] as IntakeItem["attachments"] };
   assert.ok(!unchanged(mergedAs([a, b], more), more));
+});
+
+test("a generated slug is out of date once the reporter, location or type changed, a typed one never is", () => {
+  const parts = { reporterId: "r1", location: "SKR", visualType: "" };
+  const now = { ...EMPTY_NEW_STORY, ...parts, slug: "MADE" };
+  assert.equal(slugOutdated({ slug: "MADE", parts }, now), false);
+  assert.equal(slugOutdated({ slug: "MADE", parts }, { ...now, reporterId: "r2" }), true);
+  assert.equal(slugOutdated({ slug: "MADE", parts }, { ...now, location: "JPR" }), true);
+  assert.equal(slugOutdated({ slug: "MADE", parts }, { ...now, visualType: "PKG" }), true);
+  assert.equal(slugOutdated({ slug: "MADE", parts }, { ...now, slug: "TYPED", location: "JPR" }), false);
+  assert.equal(slugOutdated(null, now), false);
+});
+
+test("a slug is made from the email's subject too, and from a story typed by the desk as it is", () => {
+  const mail = story("a", A);
+  assert.equal(slugText([mail], fillFromMessages(EMPTY_NEW_STORY, [mail], new Set<EditedField>())).startsWith(`${mail.draft.headline}\n`), true);
+  assert.equal(slugText([], { ...EMPTY_NEW_STORY, story: "Typed here" }), "Typed here");
 });

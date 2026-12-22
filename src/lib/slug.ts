@@ -7,7 +7,7 @@ import { apiEnabled } from "./api";
 
 export const FTP_ROOT = "/var/ftp/desk";
 // The backend's slug is longer (date, city, subject, story type, reporter: 201026_JDH_RAIN_AV_MAHENDRA)
-export const SLUG_MAX = apiEnabled ? 96 : 32;
+export const SLUG_MAX = apiEnabled ? 160 : 32;
 
 export const LOCATIONS: { code: string; name: string }[] = [
   { code: "JPR", name: "Jaipur" },
@@ -38,6 +38,9 @@ export const normaliseSlug = (raw: string) =>
     .slice(0, SLUG_MAX)
     .replace(/_+$/, "");
 
+/** A slug typed or sent by a reporter, folder-safe: any form will do, its letter case is kept and it is never cut */
+export const cleanSlug = (raw: string) => raw.replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+
 export const buildSlug = (locationCode: string, keywords: string[]) => normaliseSlug([locationCode, ...keywords.slice(0, 3)].join("_"));
 
 /** Swaps the location prefix when the story is moved, keeping the rest of the slug. */
@@ -55,9 +58,9 @@ export function uniqueSlug(slug: string, taken: string[]) {
 
 export function slugError(slug: string, locationCode: string): string | null {
   if (!slug) return "Slug is required.";
+  // The server takes any slug that can name a folder (owner, 22 Dec 2026)
+  if (apiEnabled) return slug.length > SLUG_MAX ? `This slug has ${slug.length} characters; at most ${SLUG_MAX}. Use fewer words.` : null;
   if (slug !== normaliseSlug(slug)) return "Use capital letters, numbers and underscores only.";
-  // The backend builds and checks its own format; the city sits after the date there
-  if (apiEnabled) return null;
   if (!slug.startsWith(`${locationCode}_`)) return `Slug must start with the location code ${locationCode}_.`;
   if (slug.length <= locationCode.length + 1) return "Add at least one keyword after the location code.";
   return null;

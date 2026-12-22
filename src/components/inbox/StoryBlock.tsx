@@ -75,7 +75,7 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
   const entry = desk.feed.find((e) => e.itemId === item.id);
   const downloading = item.attachments.filter((a) => a.state === "downloading").length;
   const failed = item.attachments.filter((a) => a.state === "failed").length;
-  const problem = !item.draft.slug && item.intakeNote ? item.intakeNote : !item.draft.headline.trim() && !item.draft.body.trim() ? "Add story text first." : slugError(item.draft.slug, item.draft.locationCode) ? "Fix the slug first." : downloading ? `Waiting for ${downloading} ${downloading === 1 ? "file" : "files"} to download.` : null;
+  const problem = !item.draft.slug && item.intakeNote ? item.intakeNote : !item.draft.headline.trim() && !item.draft.body.trim() ? "Add story text first." : item.draft.slug && slugError(item.draft.slug, item.draft.locationCode) ? "Fix the slug first." : downloading ? `Waiting for ${downloading} ${downloading === 1 ? "file" : "files"} to download.` : null;
   const busy = item.stage === "filing" || item.stage === "filed";
   const sentBack = item.reviewState === "sent_back";
   // Every story not yet decided can be approved or rejected; held and sent back are from before the desk had only

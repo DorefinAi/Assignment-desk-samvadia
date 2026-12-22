@@ -3,17 +3,18 @@
 
 // Always-mounted Intake editor. A dropped message contributes its whole story and every visual, but no
 // server write happens until Send to Octopus. The saved target and reporter survive retries. Send keeps the rules the
-// Approve popup had: only changed fields are saved, a colleague's change stops it, and a slug Samvadia made or remade
-// is shown first and needs a second press.
+// Approve popup had: only changed fields are saved, a colleague's change stops it, and a slug Samvadia changed
+// is shown first and needs a second press. The slug is the reporter's own; without one the desk presses Generate.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, IconButton, InputAdornment, LinearProgress, MenuItem, TextField, Tooltip, Typography } from "@mui/material";
-import { ArrowLeft, FolderOpen, Plus, Sparkles, Trash2, Upload } from "lucide-react";
+import { ArrowLeft, FolderOpen, Plus, Sparkles, Trash2, Undo2, Upload } from "lucide-react";
 import { deskUploadHttp } from "@/lib/deskUploadHttp";
 import { cancelUpload, cancelUploadsQuietly, isAllowedFile, refusedFilesMessage, UploadAborted, uploadFile } from "@/lib/uploads";
 import { Attachment, District, Footage, FootageHit, IntakeItem } from "@/types/desk";
 import { useDesk } from "@/providers/DeskProvider";
 import { useCan } from "@/hooks/useCan";
-import { CATEGORIES, LOCATIONS, normaliseSlug, slugError } from "@/lib/slug";
+import { CATEGORIES, cleanSlug, LOCATIONS, slugError } from "@/lib/slug";
+import { generateSlug, MadeSlug, rebuildSlug } from "@/lib/generateSlug";
 import { KIND_ICON, MONO } from "@/components/common/shared";
 import { headlineFromStory, STORY_MAX, storyEntryProblem, storyPatch, VISUAL_TYPES } from "@/lib/storyEntry";
 import { duration, isTile, sizeLabel } from "./threadModel";
@@ -26,7 +27,7 @@ import { istStamp } from "@/lib/ist";
 import ReporterPicker from "./ReporterPicker";
 import { FootagePickerDialog } from "./FtpPickerDialog";
 import { reviewPatch, reviewTarget, sameStory, selectionProblem } from "./selectionReview";
-import { EditedField, EMPTY_NEW_STORY, fillFromMessages, NewStoryDraftState, mergedAs, refill, sameSender, sendProblem, takeLatest, unchanged, wantedDraft } from "./newStoryDraft";
+import { EditedField, EMPTY_NEW_STORY, fillFromMessages, NewStoryDraftState, mergedAs, refill, sameSender, sendProblem, SlugParts, slugOutdated, slugText, takeLatest, unchanged, wantedDraft } from "./newStoryDraft";
 
 type UploadState = "pending" | "uploading" | "done" | "failed";
 type Row = { key: string; file: File; state: UploadState; progress: number; message?: string; uploadId: string | null; removing?: boolean };
@@ -92,6 +93,15 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
   const [suggestions, setSuggestions] = useState<FootageHit[]>([]);
   const [searchingFtp, setSearchingFtp] = useState(false);
   const [check, setCheck] = useState<string | null>(null);
+  /** The slug Generate made, while it is the one shown: a changed reporter, location or type changes that part of it */
+  const [made, setMade] = useState<(MadeSlug & { parts: SlugParts }) | null>(null);
+  const [generating, setGenerating] = useState(false);
+  const tried = useRef<string[]>([]);
+  /** Counts up when the draft is emptied or a slug is asked for: an answer to an older question is dropped */
+  const slugAsk = useRef(0);
+  /** The slug in the field right now, for an answer that comes later */
+  const slugShown = useRef("");
+  useEffect(() => { slugShown.current = draft.slug; }, [draft.slug]);
   /** targetId for drawing the panel */
   const [target, setTarget] = useState<string | null>(null);
   const [edited, setEdited] = useState<ReadonlySet<EditedField>>(new Set());
@@ -202,7 +212,55 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
     ownFiles.current = 0;
     setCheck(null);
     setMine(null);
+    setMade(null);
+    setGenerating(false);
+    tried.current = [];
+    slugAsk.current += 1;
   }, []);
+
+  // The day in the slug is the earliest message's
+  const slugItem = [...dropped].sort((a, b) => (Date.parse(a.receivedAt) || 0) - (Date.parse(b.receivedAt) || 0))[0]?.id ?? target;
+  const generate = async () => {
+    if (!allowed || sending || generating) return;
+    if (!draft.story.trim()) { setError("Add Story text first: the slug is made from it."); return; }
+    const ask = ++slugAsk.current;
+    const parts = { reporterId: draft.reporterId, location: draft.location, visualType: draft.visualType };
+    setGenerating(true);
+    setError(null); setCheck(null);
+    try {
+      const next = await generateSlug({ ...parts, text: slugText(dropped, draft), itemId: slugItem }, draft.slug ? [...tried.current, draft.slug] : tried.current);
+      // Discarded meanwhile, or a message brought its reporter's own slug: that one stays
+      if (ask !== slugAsk.current || slugShown.current !== draft.slug) return;
+      tried.current.push(next.slug);
+      setMade({ ...next, parts });
+      mark("slug");
+      patch({ slug: next.slug });
+    } catch (cause) {
+      if (ask === slugAsk.current) setError(readable(cause, "The slug could not be made. Press Generate again, or type it."));
+    } finally {
+      if (ask === slugAsk.current) setGenerating(false);
+    }
+  };
+  // The reporter, location or type is another one now, however it changed: the slug Generate made follows, same words
+  const outdated = slugOutdated(made, draft);
+  const { reporterId: slugReporter, visualType: slugType } = draft;
+  useEffect(() => {
+    if (!outdated || !made) return;
+    let current = true;
+    const parts = { reporterId: slugReporter, location, visualType: slugType };
+    rebuildSlug({ ...parts, text: "", itemId: slugItem }, made.subject).then((again) => {
+      if (!current) return;
+      if (!again) throw new Error();
+      setMade({ ...again, model: made.model, parts });
+      setDraft((now) => (now.slug === made.slug ? { ...now, slug: again.slug } : now));
+    }).catch(() => {
+      if (!current) return;
+      setMade(null);
+      setDraft((now) => (now.slug === made.slug ? { ...now, slug: "" } : now));
+      setError("The slug could not follow the new reporter, location or type. Press Generate again.");
+    });
+    return () => { current = false; };
+  }, [outdated, made, slugReporter, location, slugType, slugItem]);
 
   const addMessage = (item: IntakeItem) => {
     if (!allowed || sending) return;
@@ -434,7 +492,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
         setCheck("Saved, not sent yet. The FTP folder shown now is the one that goes with this story: check it and the slug, then press Send to Octopus.");
         return;
       }
-      if (!now.draft.slug) throw new Error("Saved, but Samvadia has no slug for it yet. Type one, or wait a moment and try again.");
+      if (!now.draft.slug) throw new Error("Saved, but it has no slug yet. Press Generate or type one, then press Send to Octopus.");
       if (now.draft.slug !== shownSlug) { setCheck("Saved, not sent yet. The slug is new: check it, then press Send to Octopus."); return; }
       if (rows.some((row) => row.state !== "done")) {
         hold(id);
@@ -478,6 +536,8 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
   const places = !draft.location || listed.some((place) => place.code === draft.location) ? listed : [{ code: draft.location, name: draft.location }, ...listed];
   const removing = rows.some((row) => row.removing);
   const slugProblem = draft.slug ? slugError(draft.slug, draft.location) : null;
+  /** The slug the dropped message brought, to put back after Generate or typing */
+  const cameWith = dropped.map((item) => item.draft.slug).find(Boolean) || "";
   const districtMissing = needsDistrict && !filingDistrict && !noDistrict;
 
   return (
@@ -511,14 +571,17 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
           <Button size="small" variant="outlined" onClick={showLatest}>Use latest</Button>
         </Box>}
 
-        <TextField
-          fullWidth size="small" label="Slug" value={draft.slug} disabled={disabled} error={!!slugProblem}
-          onChange={(event) => { mark("slug"); patch({ slug: event.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, "_") }); }}
-          onBlur={() => { const clean = normaliseSlug(draft.slug); if (clean !== draft.slug) patch({ slug: clean }); }}
-          placeholder="Samvadia makes it when you send"
-          helperText={slugProblem ?? (draft.slug ? undefined : "Leave it empty and Samvadia makes it; you check it before it goes.")}
-          slotProps={{ input: { sx: { fontFamily: MONO, fontWeight: 600 }, endAdornment: <InputAdornment position="end"><Tooltip title={"Use Samvadia\u2019s slug"}><span><IconButton aria-label={"Use Samvadia\u2019s slug"} disabled={disabled} onClick={() => { setEdited((current) => new Set([...current].filter((field) => field !== "slug"))); patch({ slug: seen.current?.draft.slug ?? fillFromMessages(EMPTY_NEW_STORY, dropped, new Set()).slug }); }}><Sparkles size={17} /></IconButton></span></Tooltip></InputAdornment> } }}
-        />
+        <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1 }}>
+          <TextField
+            fullWidth size="small" label="Slug" value={draft.slug} disabled={disabled || generating} error={!!slugProblem}
+            onChange={(event) => { mark("slug"); const typed = event.target.value.replace(/[^A-Za-z0-9_]/g, "_"); patch({ slug: /[a-z]/.test(draft.slug) ? typed : typed.toUpperCase() }); }}
+            onBlur={() => { const clean = cleanSlug(draft.slug); if (clean !== draft.slug) patch({ slug: clean }); }}
+            helperText={slugProblem ?? (!draft.slug ? "Press Generate, or type one." : made?.slug === draft.slug && !made.model ? "Made with the rules only: the model did not answer." : undefined)}
+            slotProps={{ input: { sx: { fontFamily: MONO, fontWeight: 600 }, endAdornment: cameWith && cameWith !== draft.slug
+              ? <InputAdornment position="end"><Tooltip title={`Put back ${cameWith}`}><span><IconButton size="small" aria-label="Put back the slug it came with" disabled={disabled || generating} onClick={() => { setEdited((current) => new Set([...current].filter((field) => field !== "slug"))); patch({ slug: cameWith }); }}><Undo2 size={16} /></IconButton></span></Tooltip></InputAdornment> : undefined } }}
+          />
+          <Button variant="outlined" disabled={disabled || generating || outdated || !draft.story.trim()} onClick={() => void generate()} startIcon={generating ? <CircularProgress size={14} color="inherit" /> : <Sparkles size={15} />} sx={{ height: 40, flexShrink: 0 }}>Generate</Button>
+        </Box>
 
         <Box component="section" aria-label="Story and visuals" sx={{ border: "1px solid", borderColor: "divider", borderRadius: "12px", backgroundColor: "background.paper", overflow: "hidden" }}>
           <Box sx={{ position: "relative", px: 1.25, pt: 1, pb: 1.25 }}>
@@ -604,7 +667,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
       </Box>}
       <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, px: 2, py: 1.5, borderTop: "1px solid", borderColor: "divider", flexShrink: 0 }}>
         <Button color="error" variant="outlined" startIcon={<Trash2 size={15} />} disabled={!dirty || disabled} onClick={() => setConfirmDiscard(true)}>Discard</Button>
-        <Button variant="contained" disabled={disabled || !!sendProblem(draft) || !!slugProblem || lost || changed || waiting || removing || districtMissing} onClick={send} startIcon={sending ? <CircularProgress size={15} color="inherit" /> : <Upload size={15} />}>{sending ? "Sending…" : "Send to Octopus"}</Button>
+        <Button variant="contained" disabled={disabled || !!sendProblem(draft) || !!slugProblem || lost || changed || waiting || removing || generating || outdated || districtMissing} onClick={send} startIcon={sending ? <CircularProgress size={15} color="inherit" /> : <Upload size={15} />}>{sending ? "Sending…" : "Send to Octopus"}</Button>
       </Box>
 
       {picker && <FootagePickerDialog searchKey={slug || "new-story"} ownDistrict={draft.location} current={draft.footagePath} search={searchFootageNew} onClose={() => setPicker(false)} onSave={async (path) => { mark("footagePath"); patch({ footagePath: path }); setPicker(false); return null; }} intro="Choose existing footage for this draft. Nothing is copied or moved on FTP." />}

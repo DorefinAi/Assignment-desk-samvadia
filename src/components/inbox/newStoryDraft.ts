@@ -44,17 +44,18 @@ export function fillFromMessages(current: NewStoryDraftState, items: IntakeItem[
 const RANK: Record<Priority, number> = { normal: 0, high: 1, breaking: 2 };
 
 /** What the story should be, on top of what Samvadia holds. An email's own subject stays its headline; only a headline
- *  that was the old first line follows the new text. An empty slug is left for Samvadia to make. */
+ *  that was the old first line follows the new text. An empty slug changes nothing. */
 export function wantedDraft(stored: StoryDraft, draft: NewStoryDraftState): StoryDraft {
   const text = stored.body === draft.story ? {} : storyEdit(stored, draft.story);
   const next = { ...stored, ...text, locationCode: draft.location || stored.locationCode, category: draft.category, priority: draft.priority, slug: draft.slug.trim() || stored.slug };
   return next.headline.trim() ? next : { ...next, headline: headlineFromStory(draft.story) };
 }
 
-/** Why Send is not possible yet. A slug may be empty: Samvadia makes it, and the desk checks it before it goes. */
-export function sendProblem(draft: Pick<NewStoryDraftState, "story" | "reporterId" | "newName">): string | null {
+/** Why Send is not possible yet */
+export function sendProblem(draft: Pick<NewStoryDraftState, "story" | "reporterId" | "newName" | "slug">): string | null {
   if (!draft.story.trim()) return "Add Story text; visuals alone are not a story.";
   if (!draft.reporterId && !draft.newName.trim()) return "Choose a reporter.";
+  if (!draft.slug.trim()) return "Press Generate or type a slug.";
   return null;
 }
 
@@ -121,4 +122,18 @@ export function onlyTyped(draft: NewStoryDraftState, edited: ReadonlySet<EditedF
     visualType: keep("visualType", "visualType"), location: keep("location", "location"), category: keep("category", "category"),
     priority: keep("priority", "priority"), footagePath: keep("footagePath", "footagePath"),
   };
+}
+
+/** What a generated slug was made from, apart from the story's words */
+export type SlugParts = Pick<NewStoryDraftState, "reporterId" | "location" | "visualType">;
+
+/** The slug shown is the generated one, but the reporter, location or type is no longer the one in it */
+export const slugOutdated = (made: { slug: string; parts: SlugParts } | null, draft: NewStoryDraftState): boolean =>
+  !!made && made.slug === draft.slug
+  && (made.parts.reporterId !== draft.reporterId || made.parts.location !== draft.location || made.parts.visualType !== draft.visualType);
+
+/** The text a slug is made from: an email's subject counts as well, as the headline the story will have */
+export function slugText(items: IntakeItem[], draft: NewStoryDraftState): string {
+  const headline = items.length ? wantedDraft(proposedStory(items).draft, draft).headline.trim() : "";
+  return headline && !draft.story.includes(headline) ? `${headline}\n${draft.story}` : draft.story;
 }
