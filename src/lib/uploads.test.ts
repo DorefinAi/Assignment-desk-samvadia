@@ -56,13 +56,16 @@ const signal = () => new AbortController().signal;
 const net = () => new Error("network");
 const http = (status: number, msg = `HTTP ${status}`, detail?: unknown, retryAfter: number | null = null) => new UploadHttpError(status, msg, detail, retryAfter);
 
-test("only photo, video and audio endings are allowed", () => {
+test("only photo, video, audio and document endings are allowed", () => {
   assert.ok(isAllowedFile("A.JPG"));
   assert.ok(isAllowedFile("clip.mts"));
   assert.ok(isAllowedFile("voice.opus"));
-  assert.ok(!isAllowedFile("story.docx"));
+  assert.ok(isAllowedFile("Press note.PDF"));
+  assert.ok(isAllowedFile("story.docx"));
+  assert.ok(!isAllowedFile("macro.docm"));
+  assert.ok(!isAllowedFile("page.html"));
   assert.ok(!isAllowedFile("noending"));
-  assert.match(refusedFilesMessage(["a.pdf"]) ?? "", /Only photos, videos and audio/);
+  assert.match(refusedFilesMessage(["a.exe"]) ?? "", /Only photos, videos, audio and documents/);
   assert.equal(refusedFilesMessage([]), null);
 });
 

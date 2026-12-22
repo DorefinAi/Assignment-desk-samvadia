@@ -37,7 +37,7 @@ export default function UploadDialog({ onAdd, onClose }: { onAdd: (files: File[]
           sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 1, px: 2, py: 3, textAlign: "center", border: "1px dashed", borderColor: over ? "text.primary" : "divider", borderRadius: "12px", backgroundColor: over ? "action.hover" : "transparent" }}
         >
           <UploadCloud size={26} aria-hidden />
-          <Typography sx={{ fontSize: "0.875rem", fontWeight: 600 }}>Drop photos, videos or audio here</Typography>
+          <Typography sx={{ fontSize: "0.875rem", fontWeight: 600 }}>Drop photos, videos, audio or PDFs here</Typography>
           <Typography sx={{ fontSize: "0.75rem", color: "text.secondary" }}>They are added to this story and upload when you send it to Octopus.</Typography>
           <input ref={input} type="file" multiple hidden accept={UPLOAD_ACCEPT} data-testid="upload-input" onChange={(event) => { take(event.target.files); event.target.value = ""; }} />
           <Button variant="outlined" onClick={() => input.current?.click()} sx={{ borderColor: "divider", color: "text.primary" }}>Choose files</Button>

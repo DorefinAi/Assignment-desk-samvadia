@@ -28,7 +28,7 @@ import ChatAvatar from "./ChatAvatar";
 const STATUS: Record<IntakeItem["stage"], string> = { new: "To review", filing: "Sending to Octopus", filed: "Sending to Octopus", published: "In the feed", rejected: "Rejected" };
 export function storyStatus(item: Pick<IntakeItem, "stage" | "mergedCount" | "mergedFrom">): string {
   const merged = (item.mergedCount ?? item.mergedFrom?.length ?? 0) > 0;
-  return merged && item.stage !== "new" && item.stage !== "rejected" ? "Posted" : STATUS[item.stage];
+  return merged && item.stage === "published" ? "Sent to Octopus" : STATUS[item.stage];
 }
 
 interface StoryBlockProps {
@@ -201,7 +201,7 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
         <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}>
           {mergedCount > 0 && <Typography sx={{ fontSize: "0.75rem", color: c.meta }}>Merged · {mergedCount + 1} stories</Typography>}
           {canUnmerge && <Button variant="outlined" size="small" onClick={() => setUnmerging(true)} disabled={acting} aria-haspopup="dialog" startIcon={<Split size={13} />} sx={quiet}>Un-merge</Button>}
-          <Typography component="span" sx={{ flexShrink: 0, ml: "auto", fontSize: "0.6875rem", fontWeight: 600, color: status === "Posted" ? "success.main" : item.stage === "new" ? "#C2410C" : item.stage === "published" ? "success.main" : item.stage === "rejected" ? "error.main" : "text.primary" }}>
+          <Typography component="span" sx={{ flexShrink: 0, ml: "auto", fontSize: "0.6875rem", fontWeight: 600, color: item.stage === "new" ? "#C2410C" : item.stage === "published" ? "success.main" : item.stage === "rejected" ? "error.main" : "text.primary" }}>
             {busy && <CircularProgress size={9} color="inherit" sx={{ mr: 0.5, verticalAlign: "-1px" }} />}
             {status}
           </Typography>

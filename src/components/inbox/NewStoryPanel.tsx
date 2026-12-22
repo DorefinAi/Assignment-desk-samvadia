@@ -17,7 +17,7 @@ import { CATEGORIES, LOCATIONS, normaliseSlug, slugError } from "@/lib/slug";
 import { KIND_ICON, MONO } from "@/components/common/shared";
 import { headlineFromStory, STORY_MAX, storyEntryProblem, storyPatch, VISUAL_TYPES } from "@/lib/storyEntry";
 import { duration, isTile, sizeLabel } from "./threadModel";
-import { MediaTile } from "./MediaGrid";
+import { FileRows, MediaTile } from "./MediaGrid";
 import MediaViewer, { ViewerEntry } from "./MediaViewer";
 import { asAttachment, kindOf, missingNote } from "./FootagePanel";
 import CopyTextButton from "./CopyTextButton";
@@ -127,6 +127,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
   const visuals = useMemo(() => {
     const seen = new Set<string>();
     const entries: ViewerEntry[] = [];
+    const others: Attachment[] = []; // PDFs, audio, and files with no picture: listed by name, sent like the rest
     let files = 0;
     for (const item of dropped) {
       for (const file of item.attachments) {
@@ -134,6 +135,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
         seen.add(file.id);
         files += 1;
         if (isTile(file)) entries.push({ file, senderName: item.sender.name, receivedAt: item.receivedAt });
+        else others.push(file);
       }
       const footage = item.footage;
       for (const raw of footage?.files ?? []) {
@@ -153,7 +155,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
         });
       }
     }
-    return { entries, files };
+    return { entries, others, files };
   }, [dropped]);
   const viewIndex = viewing === null ? -1 : visuals.entries.findIndex((entry) => entry.file.id === viewing);
   // The open visual left the draft: close the viewer
@@ -501,7 +503,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
         <Box><Typography sx={{ fontSize: "0.9375rem", fontWeight: 700 }}>New story</Typography><Typography sx={{ fontSize: "0.75rem", color: "text.secondary" }}>Drag a message here or press Add on it, or start typing.</Typography></Box>
       </Box>
 
-      <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 2, py: 2, display: "flex", flexDirection: "column", gap: 1.75 }}>
+      <Box data-testid="new-story-scroll" sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 2, py: 2, display: "flex", flexDirection: "column", gap: 1.75, "& > *": { flexShrink: 0 } }}>
         {!allowed && <Box role="note" sx={{ p: 1.25, border: "1px solid", borderColor: "divider", borderRadius: "8px", color: "text.secondary", fontSize: "0.8125rem" }}>Your role can read Intake but cannot create or approve stories.</Box>}
         {serverAttached && <Box role="status" sx={{ p: 1.25, border: "1px solid", borderColor: "warning.main", borderRadius: "8px", color: "warning.main", fontSize: "0.75rem" }}>Samvadia already has this story. Retry uses the same story; Discard only clears this editor and never deletes it.</Box>}
         {(lost || changed) && <Box role="alert" sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1, p: 1.25, border: "1px solid", borderColor: "warning.main", borderRadius: "8px" }}>
@@ -518,45 +520,48 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
           slotProps={{ input: { sx: { fontFamily: MONO, fontWeight: 600 }, endAdornment: <InputAdornment position="end"><Tooltip title={"Use Samvadia\u2019s slug"}><span><IconButton aria-label={"Use Samvadia\u2019s slug"} disabled={disabled} onClick={() => { setEdited((current) => new Set([...current].filter((field) => field !== "slug"))); patch({ slug: seen.current?.draft.slug ?? fillFromMessages(EMPTY_NEW_STORY, dropped, new Set()).slug }); }}><Sparkles size={17} /></IconButton></span></Tooltip></InputAdornment> } }}
         />
 
-        <Box sx={{ position: "relative" }}>
-          <TextField
-            fullWidth multiline minRows={6} maxRows={14} size="small" label="Story" required value={draft.story} disabled={disabled}
-            onChange={(event) => { mark("story"); patch({ story: event.target.value }); }}
-            helperText={`${headlineFromStory(draft.story) ? "First line becomes the internal headline. " : ""}${draft.story.length.toLocaleString("en-IN")} / 20,000 · Text-only stories are valid; visuals alone are not.`}
-            slotProps={{ htmlInput: { maxLength: STORY_MAX }, input: { sx: { pr: 4.5 } } }}
-          />
-          {draft.story.trim() !== "" && <CopyTextButton text={draft.story} label="Copy story text" sx={{ position: "absolute", top: 6, right: 6 }} />}
-        </Box>
-
-        <Box sx={{ border: "1px solid", borderColor: "divider", borderRadius: "12px", p: 1.25 }}>
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1 }}>
-            <Typography sx={{ fontSize: "0.8125rem", fontWeight: 600, flex: 1 }}>Visuals</Typography>
-            <Button size="small" variant="outlined" startIcon={<FolderOpen size={14} />} disabled={disabled} onClick={() => setPicker(true)}>Select from FTP</Button>
+        <Box component="section" aria-label="Story and visuals" sx={{ border: "1px solid", borderColor: "divider", borderRadius: "12px", backgroundColor: "background.paper", overflow: "hidden" }}>
+          <Box sx={{ position: "relative", px: 1.25, pt: 1, pb: 1.25 }}>
+            <TextField
+              fullWidth multiline minRows={6} maxRows={14} size="small" variant="standard" label="Story" required value={draft.story} disabled={disabled}
+              onChange={(event) => { mark("story"); patch({ story: event.target.value }); }}
+              helperText={`${headlineFromStory(draft.story) ? "First line becomes the internal headline. " : ""}${draft.story.length.toLocaleString("en-IN")} / 20,000 · Text-only stories are valid; visuals alone are not.`}
+              slotProps={{ htmlInput: { maxLength: STORY_MAX }, input: { disableUnderline: true, sx: { pr: 4.5 } } }}
+            />
+            {draft.story.trim() !== "" && <CopyTextButton text={draft.story} label="Copy story text" sx={{ position: "absolute", top: 6, right: 6 }} />}
           </Box>
-          {dropped.length > 0 && <Typography sx={{ fontSize: "0.75rem", color: "text.secondary", mb: 1 }}>{dropped.length} {dropped.length === 1 ? "message" : "messages"} dropped · {visuals.files} {visuals.files === 1 ? "file" : "files"}</Typography>}
-          {shownTiles.length > 0 && (
-            <Box component="ul" aria-label="Dropped visuals" sx={{ listStyle: "none", m: 0, p: 0, mb: 1, display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(96px, 1fr))", gap: "6px" }}>
-              {shownTiles.map((entry, i) => (
-                <Box component="li" key={entry.file.id} sx={{ minWidth: 0 }}>
-                  <MediaTile file={entry.file} aspect="4 / 3" more={i === shownTiles.length - 1 ? moreTiles : 0} onOpen={() => setViewing(entry.file.id)} />
-                  <Typography aria-hidden noWrap title={entry.file.fileName} sx={{ mt: 0.25, px: 0.25, fontSize: "0.6875rem", lineHeight: 1.4, color: "text.secondary" }}>{entry.file.fileName}</Typography>
-                </Box>
-              ))}
+
+          <Box sx={{ borderTop: "1px solid", borderColor: "divider", p: 1.25 }}>
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1 }}>
+              <Typography sx={{ fontSize: "0.8125rem", fontWeight: 600, flex: 1 }}>Visuals</Typography>
+              <Button size="small" variant="outlined" startIcon={<FolderOpen size={14} />} disabled={disabled} onClick={() => setPicker(true)}>Select from FTP</Button>
             </Box>
-          )}
-          {draft.footagePath && <Typography sx={{ fontFamily: MONO, fontSize: "0.6875rem", overflowWrap: "anywhere", mb: 1 }}>{draft.footagePath}</Typography>}
-          {edited.has("footagePath") && !draft.footagePath && <Typography role="note" sx={{ fontSize: "0.75rem", color: "warning.main", mb: 1 }}>Folder cleared. Samvadia searches once more when the story is sent and may find the same folder again; to be sure, select the right one.</Typography>}
-          {searchingFtp && <Typography role="status" sx={{ fontSize: "0.75rem", color: "text.secondary", mb: 0.75 }}>Looking for matching FTP visuals…</Typography>}
-          {!searchingFtp && suggestions.length > 0 && (
-            <Box sx={{ mb: 1 }}>
-              <Typography sx={{ fontSize: "0.75rem", fontWeight: 600, mb: 0.5 }}>Suggested from FTP</Typography>
-              {suggestions.map((hit) => <Button key={hit.path} size="small" disabled={disabled} onClick={() => { mark("footagePath"); patch({ footagePath: hit.path }); }} sx={{ display: "block", maxWidth: "100%", textTransform: "none", color: "text.primary", fontFamily: MONO, fontSize: "0.6875rem", overflowWrap: "anywhere" }}>{hit.name}</Button>)}
+            {dropped.length > 0 && <Typography sx={{ fontSize: "0.75rem", color: "text.secondary", mb: 1 }}>{dropped.length} {dropped.length === 1 ? "message" : "messages"} dropped · {visuals.files} {visuals.files === 1 ? "file" : "files"}</Typography>}
+            {shownTiles.length > 0 && (
+              <Box component="ul" aria-label="Dropped visuals" sx={{ listStyle: "none", m: 0, p: 0, mb: 1, display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(96px, 1fr))", gap: "6px" }}>
+                {shownTiles.map((entry, i) => (
+                  <Box component="li" key={entry.file.id} sx={{ minWidth: 0 }}>
+                    <MediaTile file={entry.file} aspect="4 / 3" more={i === shownTiles.length - 1 ? moreTiles : 0} onOpen={() => setViewing(entry.file.id)} />
+                    <Typography aria-hidden noWrap title={entry.file.fileName} sx={{ mt: 0.25, px: 0.25, fontSize: "0.6875rem", lineHeight: 1.4, color: "text.secondary" }}>{entry.file.fileName}</Typography>
+                  </Box>
+                ))}
+              </Box>
+            )}
+            {visuals.others.length > 0 && <Box sx={{ mb: 1 }}><FileRows files={visuals.others} /></Box>}
+            {draft.footagePath && <Typography sx={{ fontFamily: MONO, fontSize: "0.6875rem", overflowWrap: "anywhere", mb: 1 }}>{draft.footagePath}</Typography>}
+            {edited.has("footagePath") && !draft.footagePath && <Typography role="note" sx={{ fontSize: "0.75rem", color: "warning.main", mb: 1 }}>Folder cleared. Samvadia searches once more when the story is sent and may find the same folder again; to be sure, select the right one.</Typography>}
+            {searchingFtp && <Typography role="status" sx={{ fontSize: "0.75rem", color: "text.secondary", mb: 0.75 }}>Looking for matching FTP visuals…</Typography>}
+            {!searchingFtp && suggestions.length > 0 && (
+              <Box sx={{ mb: 1 }}>
+                <Typography sx={{ fontSize: "0.75rem", fontWeight: 600, mb: 0.5 }}>Suggested from FTP</Typography>
+                {suggestions.map((hit) => <Button key={hit.path} size="small" disabled={disabled} onClick={() => { mark("footagePath"); patch({ footagePath: hit.path }); }} sx={{ display: "block", maxWidth: "100%", textTransform: "none", color: "text.primary", fontFamily: MONO, fontSize: "0.6875rem", overflowWrap: "anywhere" }}>{hit.name}</Button>)}
+              </Box>
+            )}
+            {!visuals.files && !draft.footagePath && !searchingFtp && !suggestions.length && <Typography sx={{ fontSize: "0.75rem", color: "text.secondary", mb: 1 }}>Dropped visuals and FTP matches appear here.</Typography>}
+            <Button size="small" startIcon={<Plus size={14} />} disabled={disabled} onClick={() => setUploading(true)} sx={{ color: "text.primary" }}>Attach local files</Button>
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75, mt: rows.length ? 1 : 0 }}>
+              {rows.map((row) => <UploadRow key={row.key} row={row} disabled={disabled} onRetry={send} onRemove={() => void removeRow(row)} />)}
             </Box>
-          )}
-          {!visuals.files && !draft.footagePath && !searchingFtp && !suggestions.length && <Typography sx={{ fontSize: "0.75rem", color: "text.secondary", mb: 1 }}>Dropped visuals and FTP matches appear here.</Typography>}
-          <Button size="small" startIcon={<Plus size={14} />} disabled={disabled} onClick={() => setUploading(true)} sx={{ color: "text.primary" }}>Attach local files</Button>
-          <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75, mt: rows.length ? 1 : 0 }}>
-            {rows.map((row) => <UploadRow key={row.key} row={row} disabled={disabled} onRetry={send} onRemove={() => void removeRow(row)} />)}
           </Box>
         </Box>
 

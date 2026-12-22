@@ -56,6 +56,8 @@ export interface Attachment {
   thumbUrl?: string | null;
   /** Viewer copy: a JPEG for photos, a 480p MP4 for videos; full URL */
   previewUrl?: string | null;
+  /** A document's original (PDF, Word, Excel), to read or download; full URL */
+  fileUrl?: string | null;
   /** Where the original sits on the FTP, once it is there */
   ftpPath?: string | null;
 }

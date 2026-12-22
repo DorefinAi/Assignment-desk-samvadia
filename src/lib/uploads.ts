@@ -8,8 +8,8 @@
 // Pure: every request goes through the injected UploadHttp, so this file is unit-tested without a browser or server
 // (uploads.test.ts). The real one, with the session cookie and CSRF header, is in deskUploadHttp.ts.
 
-/** The file endings the backend takes (photos, videos, audio) */
-export const UPLOAD_EXTENSIONS = ["jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "mp4", "mov", "m4v", "3gp", "mkv", "avi", "webm", "mts", "mp3", "m4a", "aac", "wav", "ogg", "opus", "amr"] as const;
+/** The file endings the backend takes (photos, videos, audio, documents) */
+export const UPLOAD_EXTENSIONS = ["jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "mp4", "mov", "m4v", "3gp", "mkv", "avi", "webm", "mts", "mp3", "m4a", "aac", "wav", "ogg", "opus", "amr", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt"] as const;
 
 /** For the file picker's accept list */
 export const UPLOAD_ACCEPT = UPLOAD_EXTENSIONS.map((e) => `.${e}`).join(",");
@@ -36,7 +36,7 @@ export const isAllowedFile = (name: string) => (UPLOAD_EXTENSIONS as readonly st
 export function refusedFilesMessage(names: string[]): string | null {
   if (names.length === 0) return null;
   const shown = names.slice(0, 3).join(", ") + (names.length > 3 ? ` and ${names.length - 3} more` : "");
-  return `${names.length === 1 ? "This file was" : "These files were"} not added: ${shown}. Only photos, videos and audio can be attached.`;
+  return `${names.length === 1 ? "This file was" : "These files were"} not added: ${shown}. Only photos, videos, audio and documents (PDF, Word, Excel, PowerPoint, text) can be attached.`;
 }
 
 /** 1.4 MB, 820 KB */

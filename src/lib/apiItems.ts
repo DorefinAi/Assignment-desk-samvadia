@@ -80,6 +80,8 @@ export interface ApiMedia {
   thumb_url?: string | null;
   /** "/media/{id}/preview": a JPEG for photos, a 480p MP4 for videos */
   preview_url?: string | null;
+  /** "/media/{id}/file": a document's original */
+  file_url?: string | null;
 }
 
 export interface ApiMessage {
@@ -416,6 +418,7 @@ function toAttachment(m: ApiMedia): Attachment {
     durationSec: num(m.duration_seconds),
     thumbUrl: mediaUrl(m.thumb_url),
     previewUrl: mediaUrl(m.preview_url),
+    fileUrl: mediaUrl(m.file_url),
     ftpPath: m.ftp_path ?? null,
   };
 }
