@@ -16,7 +16,7 @@ import { useCan } from "@/hooks/useCan";
 import { CATEGORIES, cleanSlug, LOCATIONS, slugError } from "@/lib/slug";
 import { generateSlug, MadeSlug, rebuildSlug } from "@/lib/generateSlug";
 import { KIND_ICON, MONO } from "@/components/common/shared";
-import { headlineFromStory, STORY_MAX, storyEntryProblem, storyPatch, VISUAL_TYPES } from "@/lib/storyEntry";
+import { headlineFromStory, reporterCode, STORY_MAX, storyEntryProblem, storyPatch, VISUAL_TYPES } from "@/lib/storyEntry";
 import { duration, isTile, sizeLabel } from "./threadModel";
 import { FileRows, MediaTile } from "./MediaGrid";
 import MediaViewer, { ViewerEntry } from "./MediaViewer";
@@ -27,6 +27,8 @@ import { istStamp } from "@/lib/ist";
 import ReporterPicker from "./ReporterPicker";
 import { FootagePickerDialog } from "./FtpPickerDialog";
 import { reviewPatch, reviewTarget, sameStory, selectionProblem } from "./selectionReview";
+import { KeptDraft, keepDraft, keptDraft } from "./draftKeep";
+import { saveFolder } from "./saveFolder";
 import { EditedField, EMPTY_NEW_STORY, fillFromMessages, NewStoryDraftState, mergedAs, refill, sameSender, sendProblem, SlugParts, slugOutdated, slugText, takeLatest, unchanged, wantedDraft } from "./newStoryDraft";
 
 type UploadState = "pending" | "uploading" | "done" | "failed";
@@ -73,7 +75,7 @@ const forPanel = (types: readonly string[]) => types.includes(STORY_DRAG) || typ
 
 export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel = "Back to reporters" }: { /** A story sent here by its Add button; n makes a second press count */ incoming?: { id: string; n: number } | null; onCreated: (id: string) => void; onBack?: () => void; backLabel?: string }) {
   const desk = useDesk();
-  const { items, reporters, live, ensureReporter, createStory, readStory, saveStory, districts, setFootage, approve, districtChoices, searchFootageNew, announce } = desk;
+  const { items, reporters, live, ensureReporter, createStory, readStory, saveStory, districts, setFootage, setDistrict, approve, districtChoices, searchFootageNew, announce, reviewer } = desk;
   const allowed = useCan("intake.review") && live;
   const [draft, setDraft] = useState<NewStoryDraftState>(EMPTY_NEW_STORY);
   const [dropped, setDropped] = useState<IntakeItem[]>([]);
@@ -87,7 +89,6 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
   const [serverAttached, setServerAttached] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [choices, setChoices] = useState<District[]>([]);
-  const [needsDistrict, setNeedsDistrict] = useState(false);
   const [filingDistrict, setFilingDistrict] = useState("");
   const [noDistrict, setNoDistrict] = useState(false);
   const [suggestions, setSuggestions] = useState<FootageHit[]>([]);
@@ -113,6 +114,10 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
   const approving = useRef<string | null>(null);
   /** Files uploaded from here since `seen` was read */
   const ownFiles = useRef(0);
+  /** The folder was fixed by Send, not picked by hand: another reporter picked later still changes it */
+  const pinned = useRef(false);
+  /** Counts up when the draft is emptied: the reporter field starts afresh */
+  const [pickerRound, setPickerRound] = useState(0);
   const createdReporter = useRef<{ id: string } | null>(null);
   const targetId = useRef<string | null>(null);
   const clientId = useRef("");
@@ -199,8 +204,9 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
     setSuggestions([]);
     setError(null);
     setServerAttached(false);
-    setNeedsDistrict(false);
     setFilingDistrict("");
+    pinned.current = false;
+    setPickerRound((n) => n + 1);
     setNoDistrict(false);
     setEdited(new Set());
     createdReporter.current = null;
@@ -220,11 +226,15 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
 
   // The day in the slug is the earliest message's
   const slugItem = [...dropped].sort((a, b) => (Date.parse(a.receivedAt) || 0) - (Date.parse(b.receivedAt) || 0))[0]?.id ?? target;
+  // A reporter being added has no city or code saved yet: the folder chosen for them and the code they will get
+  const newName = draft.newName.trim();
+  const newReporter = newName ? reporterCode(newName, reporters) : "";
+  const slugLocation = draft.location || (newName ? filingDistrict : "");
   const generate = async () => {
     if (!allowed || sending || generating) return;
     if (!draft.story.trim()) { setError("Add Story text first: the slug is made from it."); return; }
     const ask = ++slugAsk.current;
-    const parts = { reporterId: draft.reporterId, location: draft.location, visualType: draft.visualType };
+    const parts = { reporterId: draft.reporterId, location: slugLocation, visualType: draft.visualType, newReporter };
     setGenerating(true);
     setError(null); setCheck(null);
     try {
@@ -242,13 +252,14 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
     }
   };
   // The reporter, location or type is another one now, however it changed: the slug Generate made follows, same words
-  const outdated = slugOutdated(made, draft);
+  const outdated = !sending && slugOutdated(made, { ...draft, location: slugLocation, newReporter });
   const { reporterId: slugReporter, visualType: slugType } = draft;
   useEffect(() => {
     if (!outdated || !made) return;
     let current = true;
-    const parts = { reporterId: slugReporter, location, visualType: slugType };
-    rebuildSlug({ ...parts, text: "", itemId: slugItem }, made.subject).then((again) => {
+    const parts = { reporterId: slugReporter, location: slugLocation, visualType: slugType, newReporter };
+    // A moment later: a new name is typed letter by letter
+    const timer = window.setTimeout(() => rebuildSlug({ ...parts, text: "", itemId: slugItem }, made.subject).then((again) => {
       if (!current) return;
       if (!again) throw new Error();
       setMade({ ...again, model: made.model, parts });
@@ -258,12 +269,12 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
       setMade(null);
       setDraft((now) => (now.slug === made.slug ? { ...now, slug: "" } : now));
       setError("The slug could not follow the new reporter, location or type. Press Generate again.");
-    });
-    return () => { current = false; };
-  }, [outdated, made, slugReporter, location, slugType, slugItem]);
+    }), 400);
+    return () => { current = false; window.clearTimeout(timer); };
+  }, [outdated, made, slugReporter, slugLocation, newReporter, slugType, slugItem]);
 
   const addMessage = (item: IntakeItem) => {
-    if (!allowed || sending) return;
+    if (!allowed || !restored || sending) return;
     if (serverAttached) { setError("This draft is already saved in Samvadia. Send or discard it before adding different messages."); return; }
     if (dropped.some((existing) => existing.id === item.id)) return;
     const next = [...dropped, item];
@@ -276,7 +287,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
   };
   // The Add button on a story does what a drop does (adjusted during render, not in an effect)
   const [taken, setTaken] = useState(0);
-  if (incoming && incoming.n !== taken) {
+  if (incoming && restored && incoming.n !== taken) {
     setTaken(incoming.n);
     const item = items.find((candidate) => candidate.id === incoming.id);
     if (item) addMessage(item);
@@ -379,8 +390,8 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
     throw new Error(CHANGED);
   };
   /** From here on it is this one story in Samvadia: every retry goes on with it */
-  const hold = (id: string) => { targetId.current = id; setTarget(id); setServerAttached(true); };
-  const sent = (id: string, storySlug: string) => { announce(`Sent ${storySlug} to Octopus.`); clear(); onCreated(id); };
+  const hold = (id: string) => { keepMore({ target: id, seen: seen.current, ownFiles: ownFiles.current }); targetId.current = id; setTarget(id); setServerAttached(true); };
+  const sent = (id: string, storySlug: string) => { keep(null); announce(`Sent ${storySlug} to Octopus.`); clear(); onCreated(id); };
 
   const send = async () => {
     if (sendingLock.current || removing) return;
@@ -393,26 +404,35 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
     sendingLock.current = true;
     setSending(true);
     setError(null); setCheck(null);
+    // The folder on screen now stays, whatever the first tries save: a second press never files it somewhere else
+    if (folder.code && !filingDistrict) { pinned.current = true; setFilingDistrict(folder.code); keepMore({ filing: folder.code, pinned: true }); }
+    // The story's own number before anything is asked: a draft opened again meanwhile finds this same story
+    if (!targetId.current && !dropped.length) { clientId.current ||= newClientId(); keepMore({ clientId: clientId.current }); }
     try {
       let reporterId = createdReporter.current?.id || draft.reporterId;
       if (!reporterId && draft.newName.trim()) {
-        const made = await ensureReporter(draft.newName.trim());
-        createdReporter.current = made;
-        reporterId = made.id;
-        setDraft((current) => ({ ...current, reporterId: made.id, newName: "" }));
+        const added = await ensureReporter(draft.newName.trim(), folder.code);
+        createdReporter.current = added;
+        reporterId = added.id;
+        setDraft((current) => ({ ...current, reporterId: added.id, newName: "" }));
+        keepMore({ draft: { ...draft, reporterId: added.id, newName: "" } });
+        if (made && draft.slug && added.slugCode.toUpperCase() !== reporterCode(draft.newName.trim(), reporters)) {
+          // Someone had that code before: the slug on screen ends in a name that is not this reporter's
+          setCheck(`The reporter is saved with the code ${added.slugCode}. Check the slug, then press Send to Octopus.`);
+          return;
+        }
       }
-      if (!reporterId) throw new Error("Choose a reporter or use + Add Name. Samvadia needs a saved reporter before it can file this story; your draft is unchanged.");
+      if (!reporterId) throw new Error("Choose a reporter or use + Add reporter. Samvadia needs a saved reporter before it can file this story; your draft is unchanged.");
 
       const had = targetId.current;
       let id = had;
       if (!id && !dropped.length) {
-        clientId.current ||= newClientId();
         const created = await createStory({
           clientId: clientId.current,
           reporterId,
           visualType: draft.visualType || null,
           ...storyPatch(draft.story),
-          districtCode: draft.location || null,
+          districtCode: folder.picked ? folder.code : null,
           category: draft.category || null,
           priority: draft.priority,
           slug: draft.slug.trim() || null,
@@ -466,17 +486,30 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
       const newReporter = reporterId !== (read.reporterId ?? "") ? reporterId : undefined;
       const newType = draft.visualType !== (read.visualType ?? "") && (draft.visualType || edited.has("visualType")) ? draft.visualType || null : undefined;
       const dirtyNow = Object.keys(changes).length > 0 || !!newReporter || newType !== undefined;
-      const now = dirtyNow ? (await saveStory(id, first.version, changes, { reporterId: newReporter, visualType: newType })).item : read;
+      let now = dirtyNow ? (await saveStory(id, first.version, changes, { reporterId: newReporter, visualType: newType })).item : read;
       if (dirtyNow) {
         seen.current = now;
         hold(id);
         // A message that came in between does not stop the save, and may not be in the text just saved
         if ((now.messages?.length ?? 0) !== (read.messages?.length ?? 0) || now.attachments.length !== read.attachments.length) showChanged(read, now);
       }
+      // The folder on screen goes first: the server drops footage it found in another district, and takes a pick only
+      // from the story's own
+      const moving = !!folder.code && folder.code !== (now.district?.code ?? "");
+      if (moving) {
+        const districtError = await setDistrict(id, folder.code);
+        if (districtError) throw new Error(districtError);
+        const moved = (await readStory(id)).item;
+        if (!unchanged({ ...now, footage: moved.footage, draft: { ...now.draft, slug: moved.draft.slug } }, moved)) showChanged(now, moved);
+        now = moved;
+        seen.current = moved;
+        hold(id);
+      }
+      const saved = now;
       const shownSlug = draft.slug.trim();
-      setDraft((current) => ({ ...current, slug: now.draft.slug }));
+      setDraft((current) => ({ ...current, slug: saved.draft.slug }));
       const footage = now.footage?.path ?? null;
-      const newFootage = draft.footagePath !== footage && (edited.has("footagePath") || (!!draft.footagePath && !footage));
+      const newFootage = draft.footagePath !== footage && (edited.has("footagePath") || (!!draft.footagePath && !footage && !moving));
       if (newFootage) {
         hold(id);
         const footageError = await setFootage(id, draft.footagePath);
@@ -485,11 +518,11 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
       // The desk's own folder choice is not a change by someone else
       const held: IntakeItem = newFootage ? { ...now, footage: { ...(now.footage ?? NO_FOOTAGE), path: draft.footagePath } } : now;
       seen.current = held;
-      const folder = held.footage?.path ?? null;
-      if (folder !== draft.footagePath) {
+      const footageFolder = held.footage?.path ?? null;
+      if (footageFolder !== draft.footagePath) {
         // Combining keeps one folder, and it may not be the one shown: the desk sees it before it goes
-        setDraft((current) => ({ ...current, footagePath: folder }));
-        setCheck("Saved, not sent yet. The FTP folder shown now is the one that goes with this story: check it and the slug, then press Send to Octopus.");
+        setDraft((current) => ({ ...current, footagePath: footageFolder }));
+        setCheck(!footageFolder ? "Saved, not sent yet. The FTP footage was from another district and is no longer attached. Pick it again if you need it, then press Send to Octopus." : "Saved, not sent yet. The FTP folder shown now is the one that goes with this story: check it and the slug, then press Send to Octopus.");
         return;
       }
       if (!now.draft.slug) throw new Error("Saved, but it has no slug yet. Press Generate or type one, then press Send to Octopus.");
@@ -507,11 +540,12 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
       const choice = needsDistrict ? (noDistrict ? { noDistrict: true as const } : { code: filingDistrict }) : undefined;
       hold(id);
       approving.current = id;
+      keepMore({ approving: id });
       const result = await approve(id, choice);
       if (result.status === "district_needed") {
         approving.current = null;
-        setNeedsDistrict(true);
-        throw new Error(`${result.message} Choose the district above, then press Send to Octopus.`);
+        keepMore({ approving: null });
+        throw new Error(`${result.message} Change Save in folder, then press Send to Octopus.`);
       }
       if (result.status !== "done") {
         // No answer is not a no: ask what became of it before saying so
@@ -530,7 +564,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
 
   const dirty = dropped.length > 0 || rows.length > 0 || !!draft.slug || !!draft.story || !!draft.reporterId || !!draft.newName || !!draft.footagePath
     || !!draft.visualType || !!draft.location || !!draft.category || draft.priority !== "normal";
-  const disabled = sending || !allowed;
+  const disabled = sending || !allowed || !restored;
   // Every district the server has; the short list only for a backend without them
   const listed = districts.length ? districts : LOCATIONS;
   const places = !draft.location || listed.some((place) => place.code === draft.location) ? listed : [{ code: draft.location, name: draft.location }, ...listed];
@@ -634,7 +668,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
             <MenuItem value="">Not set</MenuItem>
             {VISUAL_TYPES.map((type) => <MenuItem key={type.value} value={type.value}>{type.label}</MenuItem>)}
           </TextField>
-          <TextField select fullWidth size="small" label="Location" value={draft.location} disabled={disabled} onChange={(event) => { mark("location"); patch({ location: event.target.value }); }}>
+          <TextField select fullWidth size="small" label="Location" value={draft.location} disabled={disabled} onChange={(event) => { mark("location"); setFilingDistrict(""); patch({ location: event.target.value }); }}>
             <MenuItem value="">Not set</MenuItem>{places.map((place) => <MenuItem key={place.code} value={place.code}>{place.name}</MenuItem>)}
           </TextField>
           <TextField select fullWidth size="small" label="Category" value={draft.category} disabled={disabled} onChange={(event) => { mark("category"); patch({ category: event.target.value }); }}>

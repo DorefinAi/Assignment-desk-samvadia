@@ -61,7 +61,7 @@ export interface DeskContextValue {
   /** Save on top of exactly that version: a story changed since is refused, never overwritten. Throws with the reason. */
   saveStory: (id: string, version: number, patch: Partial<StoryDraft>, extra?: { reporterId?: string; visualType?: string | null }) => Promise<StoryCopy>;
   /** Create and select a real reporter from an inline name. Throws when Samvadia did not save it. */
-  ensureReporter: (name: string) => Promise<ReporterOption>;
+  ensureReporter: (name: string, districtCode: string) => Promise<ReporterOption>;
   updateDraft: (id: string, patch: Partial<StoryDraft>) => void;
   resetSlug: (id: string) => void;
   /** Build the slug of a story that has a reporter but no slug yet (rules + trained model); the editor asks once on open */

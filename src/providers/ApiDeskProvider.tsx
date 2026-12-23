@@ -26,6 +26,13 @@ const NO_ITEMS: IntakeItem[] = [];
 const reporterOption = (r: Reporter): ReporterOption => ({ id: r.id, name: r.name, cityCode: r.districtCode, slugCode: r.slugCode });
 const RELOAD_DEBOUNCE_MS = 400;
 const RELOAD_MAX_WAIT_MS = 2000;
+/** Changed stories read on their own per turn; more than this and one list reload is cheaper */
+const SINGLE_READS = 6;
+/** The whole list again although the live stream is up: only a safety net. Without the stream, every POLL_MS. */
+const POLL_MS = 30000;
+const POLL_LIVE_MS = 60 * 1000;
+/** One turn of live reads is given up after this; the poll then reads the list */
+const TURN_MAX_MS = 45 * 1000;
 /** A read / unread the backend never answered stops overriding the server's count after this */
 const UNREAD_OVERRIDE_MS = 15000;
 
@@ -38,7 +45,7 @@ interface UnreadOverride {
   settledAt: number | null;
 }
 /** Backend event names that mean "an item changed"; any of them reloads the list */
-const EVENT_TYPES = ["item.created", "item.updated", "media.in_storage", "media.on_ftp", "media.failed", "story.ready", "fetch.run", "footage.preview"];
+const EVENT_TYPES = ["item.created", "item.updated", "media.in_storage", "media.on_ftp", "media.failed", "media.preview", "item.duplicates", "story.ready", "fetch.run", "footage.preview"];
 
 type DraftField = keyof StoryDraft;
 /** The desk's draft fields, as the backend's PATCH fields */
@@ -475,13 +482,13 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
    *  and each is skipped when this person's pages wouldn't allow it. */
   const loadLists = useCallback(async () => {
     const [rep, fetched, people, dist] = await Promise.allSettled([
-      reportersAllowed ? api<{ reporters: ApiReporter[] }>("/desk/reporters") : Promise.reject(),
+      reportersAllowed ? api<{ reporters: ApiReporter[] }>("/desk/reporters?limit=1000") : Promise.reject(),
       deskView ? api<{ runs: { id: number; source: FetchRun["source"]; added: number; titles: string[]; at: string }[] }>("/desk/fetch-runs") : Promise.reject(),
       usersAllowed ? api<{ users: { id: string; name: string; username: string; role: string }[] }>("/admin/users") : Promise.reject(),
       deskView ? api<{ districts: ApiDistrict[] }>("/desk/districts") : Promise.reject(),
     ]);
     if (dist.status === "fulfilled" && Array.isArray(dist.value?.districts)) setDistricts(dist.value.districts.map(toDistrict).filter((d): d is District => d !== null));
-    if (rep.status === "fulfilled") setReporters(rep.value.reporters.map((r) => ({ id: r.id, name: r.name, cityCode: r.city_code, slugCode: r.slug_code })));
+    if (rep.status === "fulfilled") setReporters(rep.value.reporters.map((r) => ({ id: r.id, name: r.name, cityCode: r.district_code || r.city_code, slugCode: r.slug_code })));
     if (fetched.status === "fulfilled") setRuns(fetched.value.runs.map((r) => ({ ...r, id: String(r.id) })));
     if (people.status === "fulfilled") setUsers(people.value.users.filter((u) => isRole(u.role)).map((u) => ({ id: u.id, name: u.name, username: u.username, role: u.role as Role })));
   }, [reportersAllowed, deskView, usersAllowed]);
@@ -491,43 +498,73 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     // eslint-disable-next-line react-hooks/set-state-in-effect -- state is set when the requests return, not during the effect
     loadLists().catch(fail);
 
-    // Debounced: a burst of events is one reload, 400ms after the last; but a steady stream (footage previews
-    // being made one by one) still reloads at least every 2s, so "Making previews x of y" keeps moving
+    // Debounced: a burst of events is one turn, 400ms after the last; but a steady stream (footage previews being made
+    // one by one) still has a turn at least every 2s, so "Making previews x of y" keeps moving.
+    // A turn reads only the stories that changed (owner, 22 Dec 2026: not the whole list on every live update). The
+    // list itself is read again when a story it does not hold turns up, or when too many changed at once.
     let timer: ReturnType<typeof setTimeout> | undefined;
     let firstAt = 0;
-    const reload = () => {
+    let lastFull = Date.now();
+    let wholeList = false;
+    let stopped = false;
+    const moved = new Set<string>();
+    const turn = async () => {
+      firstAt = 0;
+      const ids = [...moved];
+      moved.clear();
+      if (wholeList || !detailAllowed || ids.length > SINGLE_READS) {
+        wholeList = false;
+        lastFull = Date.now();
+        await load();
+        // The newest page is in; a story from an older page is not in it
+        const older = detailAllowed ? ids.filter((id) => rawRef.current[id] && !lastGot.current.has(id)) : [];
+        ids.splice(0, ids.length, ...older.slice(0, SINGLE_READS));
+        older.slice(SINGLE_READS).forEach((id) => moved.add(id)); // the next turn has them
+        if (moved.size) again = true;
+      }
+      await Promise.all(ids.map(async (id) => {
+        try {
+          const { item } = await api<{ item: ApiItem }>(`/desk/items/${id}`);
+          if (!stopped && rawRef.current[id]) merge(item);
+        } catch (err) {
+          if (stopped) return;
+          if (err instanceof ApiError && err.status === 404) drop(id);
+          else if (!isForbidden(err)) wholeList = true; // no answer: the next turn or the poll reads the list
+        }
+      }));
+    };
+    // One turn at a time: two reads of one story never land in the wrong order
+    let busy = false;
+    let again = false;
+    const run = async () => {
+      if (busy) { again = true; return; }
+      busy = true;
+      // A request that never answers must not hold up every later one
+      let late: ReturnType<typeof setTimeout> | undefined;
+      const tooLong = new Promise<never>((_, reject) => { late = setTimeout(() => reject(new Error("too long")), TURN_MAX_MS); });
+      try { await Promise.race([turn(), tooLong]); } catch { wholeList = true; } finally {
+        clearTimeout(late);
+        busy = false;
+        if (again && !stopped) { again = false; soon(); }
+      }
+    };
+    const soon = () => {
       const now = Date.now();
       if (!firstAt) firstAt = now;
       clearTimeout(timer);
-      timer = setTimeout(() => {
-        firstAt = 0;
-        load().then(refreshOlder).catch(() => undefined);
-      }, Math.max(0, Math.min(RELOAD_DEBOUNCE_MS, firstAt + RELOAD_MAX_WAIT_MS - now)));
-    };
-    // A reload brings the newest page only. A story on screen from an older page that an event names (another desk
-    // approved or rejected it) is read on its own, a few at a time, so it does not wait for the next history pass.
-    const moved = new Set<string>();
-    const refreshOlder = async () => {
-      const ids = [...moved].filter((id) => rawRef.current[id] && !lastGot.current.has(id)).slice(0, CARRY_BATCH);
-      if (!ids.length) moved.clear();
-      if (!detailAllowed) return;
-      for (const id of ids) {
-        moved.delete(id);
-        try {
-          merge((await api<{ item: ApiItem }>(`/desk/items/${id}`)).item);
-        } catch (err) {
-          if (err instanceof ApiError && err.status === 404) drop(id);
-        }
-      }
+      timer = setTimeout(() => void run(), Math.max(0, Math.min(RELOAD_DEBOUNCE_MS, firstAt + RELOAD_MAX_WAIT_MS - now)));
     };
     const onEvent = (e: MessageEvent) => {
+      if (e.type === "fetch.run") return; // a check of the mailbox; each story it brought has its own event
+      let id: string | undefined;
       try {
-        const id = (JSON.parse(e.data) as { item_id?: string } | null)?.item_id;
-        if (id && rawRef.current[id] && !lastGot.current.has(id)) moved.add(id);
+        id = (JSON.parse(e.data) as { item_id?: string } | null)?.item_id;
       } catch {
-        // An event without a story: the reload is enough
+        // An event without a story: read the list
       }
-      reload();
+      if (id && rawRef.current[id]) moved.add(id);
+      else wholeList = true;
+      soon();
     };
     // The live stream needs desk.view and a page; without them only the poll below runs (and skips what it may not read)
     const events = deskView ? new EventSource(`${API_URL}/events?app=desk`, { withCredentials: true }) : null;
@@ -535,6 +572,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     // Belt and braces: a reload every half minute in case the event stream drops
     const poll = setInterval(reload, 30000);
     return () => {
+      stopped = true;
       events?.close();
       clearInterval(poll);
       clearTimeout(timer);
@@ -1150,7 +1188,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
   }, []);
 
   /** Inline + Add Name: save a real reporter, then let the form use its returned ID. */
-  const ensureReporter = useCallback(async (name: string): Promise<ReporterOption> => {
+  const ensureReporter = useCallback(async (name: string, districtCode: string): Promise<ReporterOption> => {
     const clean = name.trim();
     if (!clean) throw new Error("Enter a reporter name.");
     const slugCode = reporterCode(clean, reporters);
@@ -1159,13 +1197,13 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       return option;
     };
     try {
-      const saved = await addReporter({ name: clean, slugCode, districtCode: "", emails: [], phones: [], active: true }, null);
+      const saved = await addReporter({ name: clean, slugCode, districtCode, emails: [], phones: [], active: true }, null);
       return remember(reporterOption(saved));
     } catch (err) {
       // If the response was lost, the reporter may already exist. Reload before allowing another attempt.
       try {
         const latest = await listReporters();
-        const options = latest.map(reporterOption);
+        const options = latest.filter((r) => r.active).map(reporterOption);
         setReporters(options);
         const found = options.find((r) => r.slugCode.toUpperCase() === slugCode && r.name.trim().toLocaleLowerCase() === clean.toLocaleLowerCase());
         if (found) return found;

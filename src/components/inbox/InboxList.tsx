@@ -31,7 +31,7 @@ export function visibleItems(items: IntakeItem[], tab: InboxTab, source: SourceF
   return items
     .filter(TAB_MATCH[tab])
     .filter((i) => source === "all" || i.source === source)
-    .filter((i) => !q || [i.draft.headline, i.rawText, i.sender.name, i.sender.contact, i.chat ?? "", i.subject ?? "", i.draft.slug].some((t) => t.toLowerCase().includes(q)))
+    .filter((i) => !q || [i.draft.headline, i.rawText, i.sender.name, i.reporterName ?? "", i.sender.contact, i.chat ?? "", i.subject ?? "", i.draft.slug].some((t) => t.toLowerCase().includes(q)))
     // By the list's time: a merge target sits where its newest piece arrived (list_at)
     .sort((a, b) => new Date(b.listAt || b.receivedAt).getTime() - new Date(a.listAt || a.receivedAt).getTime());
 }

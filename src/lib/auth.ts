@@ -163,6 +163,8 @@ export function signOut() {
     // End the server session too; the page moves on either way
     fetch(`${API_URL}/auth/logout`, { method: "POST", credentials: "include", headers: { "X-CSRF": session.csrf } }).catch(() => undefined);
   }
+  // The unsent story (components/inbox/draftKeep.ts) is not left behind on a shared PC; an expired session keeps it
+  try { window.sessionStorage.removeItem("samvadia.new-story"); } catch { /* storage switched off */ }
   clearSession();
 }
 

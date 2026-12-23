@@ -89,7 +89,8 @@ export function takeLatest(draft: NewStoryDraftState, known: IntakeItem, now: In
   return {
     draft: {
       ...draft, story: next.body, slug: next.slug, location: next.locationCode, category: next.category, priority: next.priority,
-      reporterId: draft.reporterId === (known.reporterId ?? "") ? now.reporterId ?? "" : draft.reporterId,
+      // A new reporter typed here stays the desk's choice: the picker shows that name
+      reporterId: draft.newName ? draft.reporterId : draft.reporterId === (known.reporterId ?? "") ? now.reporterId ?? "" : draft.reporterId,
       visualType: theirs(draft.visualType, known.visualType ?? "", now.visualType ?? ""),
       footagePath: theirs(draft.footagePath, known.footage?.path ?? null, now.footage?.path ?? null),
     },
@@ -125,12 +126,13 @@ export function onlyTyped(draft: NewStoryDraftState, edited: ReadonlySet<EditedF
 }
 
 /** What a generated slug was made from, apart from the story's words */
-export type SlugParts = Pick<NewStoryDraftState, "reporterId" | "location" | "visualType">;
+export type SlugParts = Pick<NewStoryDraftState, "reporterId" | "location" | "visualType"> & { /** The code of a reporter being added */ newReporter?: string };
 
 /** The slug shown is the generated one, but the reporter, location or type is no longer the one in it */
-export const slugOutdated = (made: { slug: string; parts: SlugParts } | null, draft: NewStoryDraftState): boolean =>
+export const slugOutdated = (made: { slug: string; parts: SlugParts } | null, draft: SlugParts & { slug: string }): boolean =>
   !!made && made.slug === draft.slug
-  && (made.parts.reporterId !== draft.reporterId || made.parts.location !== draft.location || made.parts.visualType !== draft.visualType);
+  && (made.parts.reporterId !== draft.reporterId || made.parts.location !== draft.location || made.parts.visualType !== draft.visualType
+    || (made.parts.newReporter ?? "") !== (draft.newReporter ?? ""));
 
 /** The text a slug is made from: an email's subject counts as well, as the headline the story will have */
 export function slugText(items: IntakeItem[], draft: NewStoryDraftState): string {

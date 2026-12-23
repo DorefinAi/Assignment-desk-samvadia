@@ -60,10 +60,10 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
   const [filters, setFilterState] = useState<InboxFilters>(() => ({ ...DEFAULT_FILTERS, range: "today" }));
   const [reporters, setReporters] = useState<ReporterOption[]>([]);
   const setFilters = useCallback((patch: Partial<InboxFilters>) => setFilterState((f) => ({ ...f, ...patch })), []);
-  const ensureReporter = useCallback(async (name: string): Promise<ReporterOption> => {
+  const ensureReporter = useCallback(async (name: string, districtCode: string): Promise<ReporterOption> => {
     const clean = name.trim();
     if (!clean) throw new Error("Enter a reporter name.");
-    const option = { id: uid("reporter"), name: clean, cityCode: "", slugCode: reporterCode(clean, reporters) };
+    const option = { id: uid("reporter"), name: clean, cityCode: districtCode, slugCode: reporterCode(clean, reporters) };
     setReporters((list) => [...list.filter((r) => r.id !== option.id), option]);
     return option;
   }, [reporters]);
@@ -235,7 +235,7 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
       if (choice) await setDistrict(id, "noDistrict" in choice ? null : choice.code);
       // As the backend does with the switch on: no district and none given is refused, with the suggestion
       else if (before && !before.district && !before.districtDecided) {
-        return { status: "district_needed", message: "Pick a district for this story, or save it in Vartamaan_DND.", suggestion: before.districtSuggestion ?? null };
+        return { status: "district_needed", message: "Pick a district for this story.", suggestion: before.districtSuggestion ?? null };
       }
       setState((s) => log(patchItem(s, id, (it) => ({ ...it, stage: "filing", reviewedBy: reviewer, rejectReason: undefined })), `Approved “${s.items.find((i) => i.id === id)?.draft.headline}”`, "success"));
 

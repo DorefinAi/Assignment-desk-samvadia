@@ -7,6 +7,8 @@ export interface SlugRequest {
   reporterId: string;
   location: string;
   visualType: string;
+  /** The code of a reporter being added now; none is saved yet */
+  newReporter?: string;
   /** The first message the story is made from: its day goes in the slug */
   itemId: string | null;
 }
@@ -21,7 +23,7 @@ export interface MadeSlug {
 
 const body = (r: SlugRequest) => ({
   text: r.text.slice(0, 21000), reporter_id: r.reporterId || null, city_code: r.location || null,
-  story_type: r.visualType || null, item_id: r.itemId,
+  story_type: r.visualType || null, item_id: r.itemId, new_reporter: (!r.reporterId && r.newReporter) || null,
 });
 
 /** Another slug than those in `tried`; an Error says in plain words why there is none */

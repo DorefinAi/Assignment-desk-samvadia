@@ -80,7 +80,6 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
   const sentBack = item.reviewState === "sent_back";
   // Every story not yet decided can be approved or rejected; held and sent back are from before the desk had only
   // these two (owner, 2 Dec 2026), and the backend takes both from there
-  const decidable = item.stage === "new";
   const available = canReview && decidable && !item.mergedInto;
   // Combined stories retain their original story count.
   const mergedCount = item.mergedCount ?? item.mergedFrom?.length ?? 0;

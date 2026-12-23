@@ -171,6 +171,8 @@ export interface IntakeItem {
   intakeNote?: string;
   /** Backend only: the matched reporter; empty for an unknown sender */
   reporterId?: string;
+  /** The name saved in the reporter list; sender.name is what WhatsApp or the mail shows */
+  reporterName?: string;
   /** Backend only: shadow-mode item; the AI suggestions stay hidden for it */
   blind?: boolean;
   /** The backend left out the story text, files and messages (only sent to people who can open the inbox) */

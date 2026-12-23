@@ -27,7 +27,7 @@ export default function UploadDialog({ onAdd, onClose }: { onAdd: (files: File[]
   const stop = (event: React.DragEvent) => { event.preventDefault(); event.stopPropagation(); };
 
   return (
-    <Dialog open onClose={onClose} fullWidth maxWidth="sm" aria-labelledby="upload-title" onDragOver={stop} onDrop={stop}>
+    <Dialog open onClose={(_, reason) => { if (reason !== "backdropClick" || !files.length) onClose(); }} fullWidth maxWidth="sm" aria-labelledby="upload-title" onDragOver={stop} onDrop={stop}>
       <DialogTitle id="upload-title">Upload files</DialogTitle>
       <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
         <Box

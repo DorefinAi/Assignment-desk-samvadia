@@ -493,6 +493,7 @@ export function toIntakeItem(item: ApiItem): IntakeItem {
     folderId: item.ftp_folder ? item.id : undefined,
     intakeNote: item.intake_note ?? undefined,
     reporterId: item.reporter?.id,
+    reporterName: item.reporter?.name,
     visualType: item.story_type ?? null,
     blind: item.blind,
     reporterSlug: item.reporter_slug ?? null,
