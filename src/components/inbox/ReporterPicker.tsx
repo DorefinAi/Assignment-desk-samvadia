@@ -64,6 +64,7 @@ export default function ReporterPicker({ reporters, value, onReporter, onName, n
           options={canAdd ? [...reporters, ADD_NAME] : reporters}
           value={newName ? { id: "__draft_name__", name: `${newName} · New reporter`, cityCode: "", slugCode: "" } : reporters.find((r) => r.id === value) ?? null}
           getOptionLabel={(r) => r.cityCode ? `${r.name} · ${r.cityCode}` : r.name}
+          getOptionKey={(r) => r.id} // two reporters can share a name: by label, the second one stayed stuck in every search
           isOptionEqualToValue={(a, b) => a.id === b.id}
           filterOptions={(options, state) => [...filter(options.filter((r) => r.id !== ADD_NAME.id), state), ...(canAdd ? [ADD_NAME] : [])]}
           onChange={(_, r) => {
