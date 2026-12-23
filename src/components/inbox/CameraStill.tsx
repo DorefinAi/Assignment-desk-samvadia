@@ -2,8 +2,8 @@
 
 // A camera video's picture, made by the server when it comes on screen. Pressing it plays the first 20 seconds.
 import React, { useEffect, useRef, useState } from "react";
-import { Box, ButtonBase, Dialog, Typography } from "@mui/material";
-import { Play, VideoOff } from "lucide-react";
+import { Box, ButtonBase, Dialog, IconButton, Typography } from "@mui/material";
+import { Play, VideoOff, X } from "lucide-react";
 import { API_URL } from "@/lib/api";
 import { CameraVideo } from "@/types/desk";
 import { takeTurn } from "./cameraMeta";
@@ -44,8 +44,11 @@ export default function CameraStill({ video, width = 112 }: { video: CameraVideo
         </Box>
       </ButtonBase>
       {playing && (
-        <Dialog open onClose={() => setPlaying(false)} maxWidth="md" aria-label={video.name}>
+        <Dialog open onClose={() => setPlaying(false)} maxWidth="md" slotProps={{ paper: { "aria-label": video.name } }}>
           <Box sx={{ p: 1.5, width: { xs: "auto", sm: 640 } }}>
+            <Box sx={{ display: "flex", justifyContent: "flex-end", mb: 0.5 }}>
+              <IconButton size="small" autoFocus aria-label="Close video" onClick={() => setPlaying(false)}><X size={18} /></IconButton>
+            </Box>
             {clipFailed ? (
               <Typography role="alert" sx={{ py: 4, textAlign: "center", fontSize: "0.875rem" }}>This video can&apos;t be played here. Open it from the camera drive.</Typography>
             ) : (
