@@ -2,7 +2,7 @@
 
 // The overview counts one day (today by default): stat cards that open the page
 // they count, then who sent the news and when.
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Box, Button, Typography } from "@mui/material";
 import { ChevronRight, FolderTree, Inbox } from "lucide-react";
@@ -10,8 +10,10 @@ import { useDesk } from "@/providers/DeskProvider";
 import { useNow } from "@/hooks/useNow";
 import { can, canOpen } from "@/lib/rbac";
 import { dayOf } from "@/lib/slug";
+import { apiEnabled } from "@/lib/api";
+import { dayFilter, dayOfFilter } from "@/lib/ist";
 import { OUTLOOK_MAILBOX, WHATSAPP_ACCOUNT } from "@/data/intakeData";
-import { IntakeItem, Source } from "@/types/desk";
+import { IntakeItem, needsDecision, Source } from "@/types/desk";
 import { HourlyChart, isReporter, Leaderboard } from "@/components/dashboard/ReporterCharts";
 import DeskFilterRow from "@/components/common/DeskFilterRow";
 import { EmptyState, listFrameSx, Panel, SOURCE_META, timeAgo } from "@/components/common/shared";
@@ -19,7 +21,7 @@ import { EmptyState, listFrameSx, Panel, SOURCE_META, timeAgo } from "@/componen
 interface StatCard {
   key: string;
   label: string;
-  value: number;
+  value: number | string;
   note: string;
   href: string;
   icon: React.ReactNode;
@@ -31,13 +33,24 @@ const APPROVED = new Set(["filing", "filed", "published"]);
 const longDate = (day: string) => new Date(`${day}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 
 export default function DashboardPage() {
-  const { items, folders, activity, runs, access } = useDesk();
+  const { items, folders, activity, runs, access, filters, setFilters, historyLoading, listError } = useDesk();
   const showConnections = can(access, "dashboard.connections");
   const showActivity = can(access, "dashboard.activity");
   const now = useNow(15000);
   const today = dayOf(new Date(now).toISOString());
-  const [picked, setPicked] = useState<string | null>(null);
-  const day = picked ?? today;
+  // The day counted is the day the stories are loaded for: counting a day that was never loaded showed 0
+  const day = dayOfFilter(filters, today) ?? today;
+  const left = useRef(filters);
+  const byCard = useRef(false); // left through a card or a reporter: the inbox must show exactly the stories counted here
+  useEffect(() => { left.current = filters; }, [filters]);
+  // The overview starts on the whole of today, whatever the inbox was narrowed to (last hour, one district). Leaving it
+  // on today gives the inbox its own filter back; leaving it on another day opens the inbox on that day.
+  useEffect(() => {
+    const was = left.current;
+    if (was.range === "today" && !was.district && was.kind === "story") return;
+    setFilters({ ...dayFilter("today", "today"), kind: "story", district: null });
+    return () => { if (left.current.range === "today" && !byCard.current) setFilters(was); };
+  }, [setFilters]);
   const isToday = day === today;
   const dayName = isToday ? "today" : longDate(day);
 
@@ -53,13 +66,14 @@ export default function DashboardPage() {
     .filter((i) => sourceFilter === "all" || i.source === sourceFilter)
     .filter((i) => !district || i.district?.code === district)
     .filter((i) => !q || [i.sender.name, i.draft.headline, i.draft.slug, i.rawText, i.subject ?? ""].some((t) => t.toLowerCase().includes(q)));
-  const daysWithIntake = new Set(items.map((i) => dayOf(i.receivedAt)));
   const foldersOnDay = folders.filter((f) => dayOf(f.createdAt) === day);
   const downloading = onDay.reduce((n, i) => n + i.attachments.filter((a) => a.state === "downloading").length, 0);
   const opens = (href: string) => canOpen(access, href.split("?")[0]);
 
+  const uncounted = historyLoading; // never a 0 that only means "not loaded"
   const fromSource = (source: Source) => onDay.filter((i) => i.source === source);
-  const approvedNote = (list: IntakeItem[]) => `${list.filter((i) => APPROVED.has(i.stage)).length} approved`;
+  const approvedNote = (list: IntakeItem[]) => uncounted ? (listError ? "Not known yet" : "Counting…") : `${list.filter((i) => APPROVED.has(i.stage)).length} approved · ${list.filter(needsDecision).length} to review`;
+  const count = (n: number) => (uncounted ? "…" : n);
   const sourceIcon = (source: Source) => {
     const { Icon, color } = SOURCE_META[source];
     return <Icon size={14} color={color} />;
@@ -67,16 +81,18 @@ export default function DashboardPage() {
 
   // Each card opens the page it counts
   const cards: StatCard[] = [
-    { key: "all", label: `WhatsApp + Outlook ${dayName}`, value: onDay.length, note: approvedNote(onDay), href: "/inbox?source=all", icon: <Inbox size={14} /> },
-    { key: "wa", label: `WhatsApp ${dayName}`, value: fromSource("whatsapp").length, note: approvedNote(fromSource("whatsapp")), href: "/inbox?source=whatsapp", icon: sourceIcon("whatsapp") },
-    { key: "ol", label: `Outlook ${dayName}`, value: fromSource("outlook").length, note: approvedNote(fromSource("outlook")), href: "/inbox?source=outlook", icon: sourceIcon("outlook") },
+    { key: "all", label: `All stories ${dayName}`, value: count(onDay.length), note: approvedNote(onDay), href: "/inbox?source=all", icon: <Inbox size={14} /> },
+    { key: "wa", label: `WhatsApp ${dayName}`, value: count(fromSource("whatsapp").length), note: approvedNote(fromSource("whatsapp")), href: "/inbox?source=whatsapp", icon: sourceIcon("whatsapp") },
+    { key: "ol", label: `Outlook ${dayName}`, value: count(fromSource("outlook").length), note: approvedNote(fromSource("outlook")), href: "/inbox?source=outlook", icon: sourceIcon("outlook") },
     { key: "ftp", label: `FTP folders ${dayName}`, value: foldersOnDay.length, note: downloading ? `${downloading} ${downloading === 1 ? "file" : "files"} downloading` : "media up to date", href: "/ftp", icon: <FolderTree size={14} /> },
   ].filter((card) => opens(card.href));
 
   const fromReporters = onDay.filter(isReporter);
 
   return (
-    <Box sx={{ px: { xs: 2, md: 3 }, py: 2.5, maxWidth: 1280, mx: "auto", display: "flex", flexDirection: "column", gap: 2 }}>
+    <Box
+      onClickCapture={(e: React.MouseEvent) => { byCard.current = !e.ctrlKey && !e.metaKey && !e.shiftKey && !!(e.target as Element).closest('a[href^="/inbox"]'); }}
+      sx={{ px: { xs: 2, md: 3 }, py: 2.5, maxWidth: 1280, mx: "auto", display: "flex", flexDirection: "column", gap: 2 }}>
       <Box sx={{ display: "flex", alignItems: "center", gap: 1.25, flexWrap: "wrap" }}>
         <Typography component="h2" sx={{ fontSize: "0.9375rem", fontWeight: 700 }}>
           {isToday ? "Today" : longDate(day)}
@@ -89,8 +105,7 @@ export default function DashboardPage() {
             searchLabel="Search the overview"
             day={day}
             today={today}
-            onDay={(d) => setPicked(!d || d === today ? null : d)}
-            marked={daysWithIntake}
+            onDay={(d) => setFilters(dayFilter(d || today, today))}
             activeFilters={(sourceFilter !== "all" ? 1 : 0) + (district ? 1 : 0)}
             filters={
               <Box sx={{ display: "flex", flexDirection: "column", gap: 1.25 }}>
@@ -118,6 +133,8 @@ export default function DashboardPage() {
           />
         </Box>
       </Box>
+
+      {listError && <Typography role="alert" sx={{ fontSize: "0.8125rem", color: "error.main" }}>{listError}</Typography>}
 
       {/* 1px gaps on the divider colour draw the cell lines at every breakpoint */}
       <Box
@@ -149,8 +166,16 @@ export default function DashboardPage() {
       </Box>
 
       <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: "minmax(0, 1fr) minmax(0, 1fr)" }, gap: 2, alignItems: "start", "& > *": { minWidth: 0 } }}>
-        <HourlyChart items={fromReporters} now={now} isToday={isToday} />
-        <Leaderboard items={fromReporters} now={now} />
+        {historyLoading && fromReporters.length === 0 ? (
+          <Panel title="When the news came in">
+            <EmptyState title="Loading…" hint="The news of this day is arriving from Samvadia." />
+          </Panel>
+        ) : (
+          <>
+            <HourlyChart items={fromReporters} now={now} isToday={isToday} />
+            <Leaderboard items={fromReporters} now={now} />
+          </>
+        )}
       </Box>
 
       {(showActivity || showConnections) && (
@@ -170,7 +195,7 @@ export default function DashboardPage() {
           )}
 
           {showConnections && (
-            <Panel title="Connections" hint="Demo values until the real accounts are connected.">
+            <Panel title="Connections" hint={apiEnabled ? undefined : "Demo values until the real accounts are connected."}>
               {[
                 { name: "WhatsApp Business", detail: WHATSAPP_ACCOUNT, at: lastRun("whatsapp")?.at },
                 { name: "Outlook mailbox", detail: OUTLOOK_MAILBOX, at: lastRun("outlook")?.at },

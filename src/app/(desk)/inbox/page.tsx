@@ -2,7 +2,8 @@
 
 // Intake: reporter list, chronological chat and an always-mounted New story editor. Wide screens show all
 // three; narrower screens switch one view at a time without unmounting the editor or losing its draft.
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { Box, Typography, useMediaQuery, useTheme } from "@mui/material";
 import { useDesk } from "@/providers/DeskProvider";
 import { activeSenderKey, groupBySender, senderKey } from "@/components/inbox/senderGroups";
@@ -14,14 +15,8 @@ import NewStoryPanel from "@/components/inbox/NewStoryPanel";
 import { EmptyState } from "@/components/common/shared";
 import PaneDivider from "@/components/inbox/PaneDivider";
 
-const param = (name: string) => (typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get(name));
-/** ?item=<id> deep link from the overview */
-const linkedItem = () => param("item");
-/** ?q=<text> from the overview's reporter list */
-const linkedQuery = () => param("q") ?? "";
 /** ?source=whatsapp|outlook|all from the overview's stat cards */
-const linkedSource = (): SourceFilter | null => {
-  const s = param("source");
+const linkedSource = (s: string | null): SourceFilter | null => {
   return s === "whatsapp" || s === "outlook" || s === "all" ? s : null;
 };
 
@@ -53,17 +48,34 @@ const remember = (key: string, value: number | null) => {
 
 type MobileView = "list" | "chat" | "new";
 
+/** The links other pages open: read from the router, whose address is already the new one when this page first draws
+ *  (window.location still is the page left, so a card's source or a reporter's name was lost). */
 export default function InboxPage() {
+  return (
+    <Suspense>
+      <LinkedInbox />
+    </Suspense>
+  );
+}
+
+function LinkedInbox() {
+  const params = useSearchParams();
+  const linkedItem = params.get("item"); // one story
+  const linkedFrom = linkedSource(params.get("source"));
+  return <Inbox linkedItem={linkedItem} linkedFrom={linkedFrom} linkedQuery={params.get("q") ?? ""} />;
+}
+
+function Inbox({ linkedItem, linkedFrom, linkedQuery }: { linkedItem: string | null; linkedFrom: SourceFilter | null; linkedQuery: string }) {
   const { items } = useDesk();
   const theme = useTheme();
   const wide = useMediaQuery(theme.breakpoints.up("lg"), { noSsr: true });
   const twoPane = useMediaQuery(theme.breakpoints.up("md"), { noSsr: true });
-  const [tab, setTab] = useState<InboxTab>(() => (linkedItem() || linkedSource() ? "all" : "review"));
-  const [source, setSource] = useState<SourceFilter>(() => linkedSource() ?? "all");
+  const [tab, setTab] = useState<InboxTab>(linkedItem || linkedFrom ? "all" : "review");
+  const [source, setSource] = useState<SourceFilter>(linkedFrom ?? "all");
   const [query, setQuery] = useState(linkedQuery);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(linkedItem);
-  const [mobileView, setMobileView] = useState<MobileView>(() => (linkedItem() ? "chat" : "list"));
+  const [mobileView, setMobileView] = useState<MobileView>(linkedItem ? "chat" : "list");
   const [incoming, setIncoming] = useState<{ id: string; n: number } | null>(null);
   const [listPref, setListPref] = useState(() => saved(LIST_KEY, LIST_MIN, DEFAULT_LIST_WIDTH));
   const [editorPref, setEditorPref] = useState(() => saved(EDITOR_KEY, EDITOR_MIN, DEFAULT_EDITOR_WIDTH));

@@ -143,10 +143,12 @@ export default function DayPicker({ value, max, onChange, marked, label, dot }: 
         </Box>
 
         <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", mt: 1, pt: 1, borderTop: "1px solid", borderColor: "divider" }}>
-          <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.75, fontSize: "0.6875rem", color: "text.secondary" }}>
-            <Box component="span" sx={{ width: 6, height: 6, borderRadius: "50%", backgroundColor: "text.secondary" }} />
-            Had intake
-          </Box>
+          {marked ? (
+            <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.75, fontSize: "0.6875rem", color: "text.secondary" }}>
+              <Box component="span" sx={{ width: 6, height: 6, borderRadius: "50%", backgroundColor: "text.secondary" }} />
+              Had intake
+            </Box>
+          ) : <span />}
           <Button size="small" onClick={() => pick(max)} disabled={value === max} sx={{ minHeight: 28, color: "text.primary" }}>
             Today
           </Button>

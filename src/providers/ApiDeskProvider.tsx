@@ -120,6 +120,8 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
   const [kindCounts, setKindCounts] = useState<KindCounts | null>(null);
   /** True while the first pass over older stories is still arriving: the list on screen is not the whole answer yet */
   const [historyLoading, setHistoryLoading] = useState(false);
+  /** The filters whose first answer is in; other filters on screen = still loading, never "nothing came in" */
+  const [listFor, setListFor] = useState<InboxFilters | null>(null);
   /** Why the older stories on screen are not all of them */
   const [historyProblem, setHistoryProblem] = useState<"failed" | "too_many" | null>(null);
   /** Why the story list could not be read, while nothing newer has arrived */
@@ -469,6 +471,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       itemsRef.current = next;
       return next;
     });
+    setListFor(current); // these filters' stories are on screen now
     if (moreExists) void loadHistory(current, query, query, head, !counts);
     else {
       // The newest page is the whole answer: nothing older to wait for
@@ -569,11 +572,22 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     // The live stream needs desk.view and a page; without them only the poll below runs (and skips what it may not read)
     const events = deskView ? new EventSource(`${API_URL}/events?app=desk`, { withCredentials: true }) : null;
     EVENT_TYPES.forEach((type) => events?.addEventListener(type, onEvent));
-    // Belt and braces: a reload every half minute in case the event stream drops
-    const poll = setInterval(reload, 30000);
+    // Connected, for the first time or again: whatever happened before that is only in the list
+    events?.addEventListener("open", () => { wholeList = true; soon(); });
+    // Nobody is looking at a hidden tab: it stops asking for the whole list, and asks at once when it is opened again
+    const shown = () => {
+      if (!document.hidden && Date.now() - lastFull >= POLL_MS) { wholeList = true; soon(); }
+    };
+    document.addEventListener("visibilitychange", shown);
+    const poll = setInterval(() => {
+      if (document.hidden) return;
+      const every = events?.readyState === EventSource.OPEN && !wholeList ? POLL_LIVE_MS : POLL_MS;
+      if (Date.now() - lastFull >= every - 1000) { wholeList = true; soon(); }
+    }, POLL_MS);
     return () => {
       stopped = true;
       events?.close();
+      document.removeEventListener("visibilitychange", shown);
       clearInterval(poll);
       clearTimeout(timer);
     };
@@ -1332,7 +1346,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       filters,
       setFilters,
       kindCounts: storiesAllowed ? kindCounts : null,
-      historyLoading: storiesAllowed && historyLoading,
+      historyLoading: storiesAllowed && (historyLoading || listFor !== filters),
       historyProblem: storiesAllowed ? historyProblem : null,
       listError: storiesAllowed ? listError : null,
       districts,
