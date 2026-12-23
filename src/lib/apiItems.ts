@@ -237,9 +237,9 @@ export function toDistrictSuggestion(s: ApiDistrictSuggestion | null | undefined
 }
 
 /** GET /desk/meta "district": null when an older backend sends none (both pieces hidden) */
-export function toDistrictFlags(d: { suggest?: boolean | null; at_approve?: boolean | null } | null | undefined): DistrictFlags | null {
+export function toDistrictFlags(d: { suggest?: boolean | null; at_approve?: boolean | null; no_district?: boolean | null } | null | undefined): DistrictFlags | null {
   if (!d || typeof d !== "object") return null;
-  return { suggest: !!d.suggest, atApprove: !!d.at_approve };
+  return { suggest: !!d.suggest, atApprove: !!d.at_approve, noDistrict: d.no_district !== false };
 }
 
 /** A 409 from approve whose detail is {code: "district_needed", message, suggestion} */

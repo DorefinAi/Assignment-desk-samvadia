@@ -37,12 +37,13 @@ interface DistrictDialogProps {
 }
 
 export default function DistrictDialog({ title, subtitle, message, urgent = false, suggestion, current, confirmLabel, onConfirm, onClose }: DistrictDialogProps) {
-  const { districtChoices } = useDesk();
+  const { districtChoices, districtFlags } = useDesk();
+  const mayHaveNone = districtFlags?.noDistrict !== false;
   const [list, setList] = useState<District[] | "loading" | "failed">("loading");
   const [attempt, setAttempt] = useState(0);
   const [query, setQuery] = useState("");
   // The suggestion starts selected, so accepting it is one click on Confirm
-  const [value, setValue] = useState<string>(current ? ("noDistrict" in current ? NONE : current.code) : (suggestion?.code ?? ""));
+  const [value, setValue] = useState<string>(current && (mayHaveNone || !("noDistrict" in current)) ? ("noDistrict" in current ? NONE : current.code) : (suggestion?.code ?? ""));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -140,7 +141,7 @@ export default function DistrictDialog({ title, subtitle, message, urgent = fals
         )}
 
         {/* Apart from the list: not a district, a decision to keep the story out of every district folder */}
-        <Box role="radiogroup" aria-label="Save without a district" sx={{ borderTop: "1px dashed", borderColor: "divider", pt: 1 }}>
+        {mayHaveNone && <Box role="radiogroup" aria-label="Save without a district" sx={{ borderTop: "1px dashed", borderColor: "divider", pt: 1 }}>
           <Box component="label" htmlFor="district-opt-none" sx={{ ...ROW, alignItems: "flex-start", py: 0.25, backgroundColor: value === NONE ? "action.selected" : undefined }}>
             <Radio id="district-opt-none" size="small" name="district-none" value={NONE} checked={value === NONE} onChange={() => setValue(NONE)} sx={{ mt: -0.25 }} />
             <Box component="span" sx={{ display: "flex", flexDirection: "column", pt: 0.5 }}>
@@ -150,7 +151,7 @@ export default function DistrictDialog({ title, subtitle, message, urgent = fals
               </Box>
             </Box>
           </Box>
-        </Box>
+        </Box>}
 
         {error && <Typography role="alert" sx={{ fontSize: "0.75rem", color: "error.main" }}>{error}</Typography>}
       </DialogContent>

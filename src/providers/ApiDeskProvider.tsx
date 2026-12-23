@@ -69,7 +69,7 @@ function itemsQuery(filters: InboxFilters, full: boolean): string {
 /** The parts of GET /desk/meta the desk reads here */
 interface ApiMeta {
   brain?: { tags_ui?: boolean; beats: string[]; urgency: string[]; sensitivity: string[]; max_entities: number } | null;
-  district?: { suggest?: boolean | null; at_approve?: boolean | null } | null;
+  district?: { suggest?: boolean | null; at_approve?: boolean | null; no_district?: boolean | null } | null;
 }
 
 /** A story the backend merged into another one (review_state 'merged', or merged_into set) */

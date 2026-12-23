@@ -90,7 +90,9 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
   const [dragging, setDragging] = useState(false);
   const [choices, setChoices] = useState<District[]>([]);
   const [filingDistrict, setFilingDistrict] = useState("");
-  const [noDistrict, setNoDistrict] = useState(false);
+  const mayHaveNone = desk.districtFlags?.noDistrict !== false;
+  const [noDistrictPicked, setNoDistrict] = useState(false);
+  const noDistrict = mayHaveNone && noDistrictPicked; // a draft kept from before the rule changed is asked again
   const [suggestions, setSuggestions] = useState<FootageHit[]>([]);
   const [searchingFtp, setSearchingFtp] = useState(false);
   const [check, setCheck] = useState<string | null>(null);
@@ -193,6 +195,37 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
     }, 500);
     return () => { active = false; window.clearTimeout(timer); };
   }, [slug, location, allowed, searchFootageNew]);
+
+  // The draft survives a reload of this tab. Read back once, before anything is written over it or typed. Nothing is
+  // asked from the server: the stories are as the desk last saw them, so a change made since shows like any other.
+  const [restored, setRestored] = useState(false);
+  const kept = useRef<KeptDraft | null>(null);
+  const keep = useCallback((next: KeptDraft | null) => { kept.current = next; keepDraft(next); }, []);
+  /** Kept at once, not at the next drawing: Send goes on when the desk has left this page */
+  const keepMore = (more: Partial<KeptDraft>) => { if (kept.current) keep({ ...kept.current, ...more }); };
+  useEffect(() => {
+    if (!allowed || restored) return;
+    const back = keptDraft(reviewer);
+    /* eslint-disable react-hooks/set-state-in-effect -- sessionStorage exists only in the browser, after hydration */
+    if (back) {
+      setDraft(back.draft);
+      setEdited(new Set(back.edited));
+      setDropped(back.dropped);
+      setMade(back.made);
+      setFilingDistrict(back.filing);
+      pinned.current = back.pinned;
+      setMine(back.mine);
+      setNoDistrict(back.noDistrict);
+      clientId.current = back.clientId;
+      seen.current = back.seen;
+      ownFiles.current = back.ownFiles;
+      approving.current = back.approving;
+      if (back.target) { targetId.current = back.target; setTarget(back.target); setServerAttached(true); }
+      if (back.files) setCheck(`Your draft is back. ${back.files === 1 ? "One attached file" : `${back.files} attached files`} must be attached again.`);
+    }
+    setRestored(true);
+    /* eslint-enable react-hooks/set-state-in-effect */
+  }, [allowed, restored, reviewer]);
 
   const mark = (field: EditedField) => setEdited((current) => new Set(current).add(field));
   const patch = (next: Partial<NewStoryDraftState>) => setDraft((current) => ({ ...current, ...next }));
@@ -397,7 +430,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
     if (sendingLock.current || removing) return;
     const problem = sendProblem(draft);
     if (problem) { setError(problem); return; }
-    if (needsDistrict && !filingDistrict && !noDistrict) { setError("Choose a filing district, or No district."); return; }
+    if (districtMissing) { setError(draft.newName.trim() ? "Choose the new reporter's district in Save in folder." : mayHaveNone ? "Choose the district in Save in folder, or No district." : "Choose the district in Save in folder."); return; }
     if (lost || changed) { setError("A story here changed after you added it. Press Use latest first."); return; }
     const visualProblem = storyEntryProblem(draft.visualType);
     if (visualProblem) { setError(visualProblem); return; }
@@ -537,7 +570,15 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
       if (!unchanged(held, last, ownFiles.current)) showChanged(held, last);
       seen.current = last;
       ownFiles.current = 0;
-      const choice = needsDistrict ? (noDistrict ? { noDistrict: true as const } : { code: filingDistrict }) : undefined;
+      // The folder on screen is the one used. Sent only when Samvadia would choose another: a district sent along counts
+      // as picked by hand
+      const choice = folder.code ? (folder.code !== (last.district?.code ?? "") ? { code: folder.code } : undefined) : noDistrict && !last.district ? { noDistrict: true as const } : undefined;
+      if (!folder.code && last.district) {
+        setFilingDistrict(last.district.code);
+        setNoDistrict(false);
+        setCheck(`Saved, not sent yet. It will be saved in the ${last.district.name} folder: check it, then press Send to Octopus.`);
+        return;
+      }
       hold(id);
       approving.current = id;
       keepMore({ approving: id });
@@ -572,7 +613,27 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
   const slugProblem = draft.slug ? slugError(draft.slug, draft.location) : null;
   /** The slug the dropped message brought, to put back after Generate or typing */
   const cameWith = dropped.map((item) => item.draft.slug).find(Boolean) || "";
-  const districtMissing = needsDistrict && !filingDistrict && !noDistrict;
+  // The district folder, before Send: the desk's pick, a changed Location, the story's own, then the reporter's
+  const source = target ? items.find((item) => item.id === target) ?? dropped[0] : latest.find((item) => item.district) ?? latest[0];
+  const reporterDistrict = reporters.find((reporter) => reporter.id === draft.reporterId)?.cityCode ?? "";
+  const folders: District[] = choices.length ? choices : districts;
+  const known = (code: string) => (folders.some((district) => district.code === code) ? code : "");
+  const chosenFolder = saveFolder({
+    picked: filingDistrict, location: edited.has("location") ? known(draft.location) : "", story: source?.district,
+    reporterChanged: !!draft.newName.trim() || (!!source && draft.reporterId !== (source.reporterId ?? "")),
+    reporter: draft.newName.trim() ? "" : known(reporterDistrict),
+  });
+  const folder = { ...chosenFolder, picked: !!filingDistrict || (edited.has("location") && !!known(draft.location)) };
+  const districtMissing = !folder.code && (!noDistrict || !!draft.newName.trim()) && (!!draft.reporterId || !!draft.newName.trim());
+  const guess = !folder.code && !noDistrict ? source?.districtSuggestion ?? null : null;
+  const folderOptions = !folder.code || folders.some((district) => district.code === folder.code) ? folders : [{ code: folder.code, name: folder.code }, ...folders];
+
+  // Kept for a reload of this tab, once the earlier one has been read back
+  const waitingFiles = rows.filter((row) => row.state !== "done").length;
+  useEffect(() => {
+    if (!restored) return;
+    keep(dirty ? { who: reviewer, draft, edited: [...edited], dropped, seen: seen.current, ownFiles: ownFiles.current, approving: approving.current, made, target, clientId: clientId.current, filing: filingDistrict, pinned: pinned.current, mine, noDistrict, files: waitingFiles } : null);
+  }, [restored, keep, dirty, reviewer, draft, edited, dropped, made, target, filingDistrict, mine, noDistrict, waitingFiles]);
 
   return (
     <Box
@@ -662,7 +723,17 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
           </Box>
         </Box>
 
-        <ReporterPicker reporters={reporters} value={draft.reporterId} disabled={disabled} onReporter={(id) => { mark("reporter"); createdReporter.current = null; patch({ reporterId: id }); }} onName={(name) => { mark("reporter"); createdReporter.current = null; patch({ newName: name, ...(name ? { reporterId: "" } : {}) }); }} />
+        <ReporterPicker key={pickerRound} newName={draft.newName} reporters={reporters} value={draft.reporterId} disabled={disabled} onReporter={(id) => { mark("reporter"); createdReporter.current = null; if (pinned.current) { pinned.current = false; setFilingDistrict(""); } patch({ reporterId: id }); }} onName={(name) => { mark("reporter"); createdReporter.current = null; if (pinned.current) { pinned.current = false; setFilingDistrict(""); } patch({ newName: name, ...(name ? { reporterId: "" } : {}) }); }} />
+        <Box>
+          <TextField select fullWidth size="small" label="Save in folder" value={folder.code || (noDistrict ? "none" : "")} disabled={disabled} error={districtMissing && !guess}
+            onChange={(event) => { const code = event.target.value; pinned.current = false; setNoDistrict(code === "none"); setFilingDistrict(code === "none" ? "" : code); }}
+            helperText={folder.code ? folder.why : noDistrict ? "The files go to Vartamaan_DND." : draft.newName.trim() ? "Choose the new reporter's district." : draft.reporterId ? "This reporter has no district yet. Choose the folder." : "Shown once a reporter is chosen."}>
+            <MenuItem value="">Choose a district</MenuItem>
+            {folderOptions.map((district) => <MenuItem key={district.code} value={district.code}>{district.name}</MenuItem>)}
+            {mayHaveNone && !source?.district && !draft.newName.trim() && <MenuItem value="none">No district (Vartamaan_DND)</MenuItem>}
+          </TextField>
+          {guess && <Button size="small" variant="outlined" disabled={disabled} onClick={() => { pinned.current = false; setFilingDistrict(guess.code); }} sx={{ mt: 0.75, textTransform: "none" }}>Use {guess.name}? {guess.reason}</Button>}
+        </Box>
         <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 1 }}>
           <TextField select fullWidth size="small" label="Add Visual Type" value={draft.visualType} disabled={disabled} onChange={(event) => { mark("visualType"); patch({ visualType: event.target.value }); }}>
             <MenuItem value="">Not set</MenuItem>
@@ -678,15 +749,6 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
             <MenuItem value="normal">Normal</MenuItem><MenuItem value="high">High</MenuItem><MenuItem value="breaking">Breaking</MenuItem>
           </TextField>
         </Box>
-
-        {needsDistrict && (
-          <Box sx={{ border: "1px solid", borderColor: "warning.main", borderRadius: "8px", p: 1.25 }}>
-            <Typography sx={{ fontSize: "0.8125rem", fontWeight: 600, mb: 1 }}>Octopus needs a filing district</Typography>
-            <TextField select fullWidth size="small" label="Filing district" value={filingDistrict} disabled={disabled || noDistrict} onChange={(event) => setFilingDistrict(event.target.value)}><MenuItem value="">Choose a district</MenuItem>{choices.map((district) => <MenuItem key={district.code} value={district.code}>{district.nameHi || district.name}</MenuItem>)}</TextField>
-            <Button size="small" disabled={disabled} onClick={() => { setNoDistrict((value) => !value); setFilingDistrict(""); }} sx={{ mt: 0.75, color: "text.primary" }}>{noDistrict ? "Choose a district instead" : "No district"}</Button>
-            {noDistrict && <Typography sx={{ fontSize: "0.75rem", color: "text.secondary" }}>Files will go to Vartamaan_DND.</Typography>}
-          </Box>
-        )}
       </Box>
 
       {/* Beside the buttons, not in the scrolling part: what Send says is always in view */}

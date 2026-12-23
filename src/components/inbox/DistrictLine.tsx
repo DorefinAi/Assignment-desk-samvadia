@@ -19,11 +19,13 @@ interface DistrictLineProps {
   meta: string;
   /** Another action on this story (approve, a district save) is running */
   busy: boolean;
+  /** Approved, but no folder was found for its files: the line shows, so another district can be picked */
+  unsaved?: boolean;
   /** Runs an action as the story's only one, holding Approve, Use and Change until it ends */
   exclusive: <T>(fn: () => Promise<T>) => Promise<T>;
 }
 
-export default function DistrictLine({ item, meta, busy, exclusive }: DistrictLineProps) {
+export default function DistrictLine({ item, meta, busy, exclusive, unsaved = false }: DistrictLineProps) {
   const desk = useDesk();
   const [error, setError] = useState<string | null>(null);
   const [changing, setChanging] = useState(false);
@@ -37,7 +39,7 @@ export default function DistrictLine({ item, meta, busy, exclusive }: DistrictLi
   const showSuggestion = !!suggestion && !decided && suggestOn;
   // What the desk chose stays in view with a way to change it, until the story is decided
   const showDecided = decided && (suggestOn || flags.atApprove);
-  if (!showSuggestion && !showDecided) return null;
+  if (!showSuggestion && !showDecided && !unsaved) return null;
 
   const accept = async () => {
     if (!suggestion) return;
@@ -71,6 +73,8 @@ export default function DistrictLine({ item, meta, busy, exclusive }: DistrictLi
             <span>District:</span>
             {place(item.district.name, item.district.nameHi, item.district.code)}
           </>
+        ) : flags?.noDistrict === false ? (
+          <span>No district yet: choose one before Approve</span>
         ) : (
           <span>
             No district, saved in <Box component="span" sx={{ color: "text.primary", fontWeight: 600 }}>{NO_DISTRICT_FOLDER}</Box>

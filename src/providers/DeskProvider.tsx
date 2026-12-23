@@ -40,7 +40,7 @@ const DEMO_DISTRICTS: District[] = [...LOCATIONS.filter((l) => l.code !== "DEL")
   .map((l) => ({ ...l, nameHi: DEMO_HI[l.code] ?? null }))
   .sort((a, b) => a.name.localeCompare(b.name));
 /** Both district pieces on, so the demo shows them */
-const DEMO_DISTRICT_FLAGS: DistrictFlags = { suggest: true, atApprove: true };
+const DEMO_DISTRICT_FLAGS: DistrictFlags = { suggest: true, atApprove: true, noDistrict: false };
 
 /** Sample data: the first WhatsApp story to review gets a suggested district, as the backend would send it */
 function withDemoSuggestion(s: DeskState): DeskState {

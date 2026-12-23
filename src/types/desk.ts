@@ -230,6 +230,8 @@ export interface DistrictFlags {
   suggest: boolean;
   /** Approve asks for a district when the story has none */
   atApprove: boolean;
+  /** "No district" (Vartamaan_DND) may be chosen; false: every story is saved in a district's own folder */
+  noDistrict: boolean;
 }
 
 /** What the desk picked at Approve: a district, or "no district" (the files go to Vartamaan_DND) */

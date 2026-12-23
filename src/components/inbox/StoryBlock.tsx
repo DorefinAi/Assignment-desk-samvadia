@@ -76,7 +76,10 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
   const entry = desk.feed.find((e) => e.itemId === item.id);
   const downloading = item.attachments.filter((a) => a.state === "downloading").length;
   const failed = item.attachments.filter((a) => a.state === "failed").length;
-  const problem = !item.draft.slug && item.intakeNote ? item.intakeNote : !item.draft.headline.trim() && !item.draft.body.trim() ? "Add story text first." : item.draft.slug && slugError(item.draft.slug, item.draft.locationCode) ? "Fix the slug first." : downloading ? `Waiting for ${downloading} ${downloading === 1 ? "file" : "files"} to download.` : null;
+  const decidable = item.stage === "new";
+  // Approved, but its files found no folder: another district saves them (the server allows it only then)
+  const unsaved = !decidable && item.intakeState === "ftp_failed" && !item.folderId && desk.districtFlags?.noDistrict === false;
+  const problem = (!item.draft.slug || unsaved) && item.intakeNote ? item.intakeNote : !item.draft.headline.trim() && !item.draft.body.trim() ? "Add story text first." : item.draft.slug && slugError(item.draft.slug, item.draft.locationCode) ? "Fix the slug first." : downloading ? `Waiting for ${downloading} ${downloading === 1 ? "file" : "files"} to download.` : null;
   const busy = item.stage === "filing" || item.stage === "filed";
   const sentBack = item.reviewState === "sent_back";
   // Every story not yet decided can be approved or rejected; held and sent back are from before the desk had only
@@ -134,12 +137,12 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
       ? "Sent back to the reporter."
       : item.reviewState === "held"
         ? "On hold."
-        : decidable && (problem || failed > 0)
+        : (decidable || unsaved) && (problem || failed > 0)
           ? (problem ?? `${failed} ${failed === 1 ? "file" : "files"} failed to download.`)
           : item.stage === "published" && entry?.updatedAt && !entry.pulledAt
             ? "Update sent. Octopus picks it up on its next read."
             : null;
-  const warn = canReview && decidable && (problem || failed > 0);
+  const warn = canReview && (decidable || unsaved) && (problem || failed > 0);
 
   const atBox = (element: HTMLElement) => {
     if (!available) return;
@@ -222,7 +225,7 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
       {item.camera && <CameraPanel item={item} meta={c.meta} canEdit={canReview && !item.mergedInto} visible={visible} />}
 
       {/* Brain phase 1: the story's tags, who set each, and the desk's confirm / edit */}
-      {canReview && decidable && <DistrictLine item={item} meta={c.meta} busy={acting} exclusive={exclusive} />}
+      {canReview && (decidable || unsaved) && <DistrictLine item={item} meta={c.meta} busy={acting} exclusive={exclusive} unsaved={unsaved} />}
 
       {desk.tagsUi && item.brainTags && <Box>
         <Button fullWidth onClick={() => setTagsExpanded((v) => !v)} aria-expanded={tagsExpanded}
