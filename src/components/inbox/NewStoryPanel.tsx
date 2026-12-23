@@ -96,6 +96,9 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
   const [suggestions, setSuggestions] = useState<FootageHit[]>([]);
   const [searchingFtp, setSearchingFtp] = useState(false);
   const [check, setCheck] = useState<string | null>(null);
+  /** Why a dropped message was not taken, at the top where the drop happened. `next`: the story to start afresh with;
+   *  `wait`: only true while the panel is busy, so it goes by itself */
+  const [refused, setRefusal] = useState<{ text: string; next?: IntakeItem; wait?: boolean } | null>(null);
   /** The slug Generate made, while it is the one shown: a changed reporter, location or type changes that part of it */
   const [made, setMade] = useState<(MadeSlug & { parts: SlugParts }) | null>(null);
   const [generating, setGenerating] = useState(false);
@@ -250,6 +253,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
     approving.current = null;
     ownFiles.current = 0;
     setCheck(null);
+    setRefusal(null);
     setMine(null);
     setMade(null);
     setGenerating(false);
@@ -306,15 +310,25 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
     return () => { current = false; window.clearTimeout(timer); };
   }, [outdated, made, slugReporter, slugLocation, newReporter, slugType, slugItem]);
 
+  // A message that is not taken always says why, at the top of the panel: a drop that did nothing looked like a broken
+  // drag (owner, 23 Dec 2026)
   const addMessage = (item: IntakeItem) => {
-    if (!allowed || !restored || sending) return;
-    if (serverAttached) { setError("This draft is already saved in Samvadia. Send or discard it before adding different messages."); return; }
-    if (dropped.some((existing) => existing.id === item.id)) return;
+    if (!allowed) return;
+    if (!restored || sending) { setRefusal({ text: sending ? "The story here is still being worked on. Add this one when it is done." : "New story is still loading. Try again.", wait: true }); return; }
+    if (dropped.some((existing) => existing.id === item.id) || target === item.id) { setRefusal({ text: "This message is already added." }); return; }
+    const alone = selectionProblem([item]);
+    if (alone) { setRefusal({ text: alone }); return; }
+    if (serverAttached) { setRefusal({ text: "The story here is already saved in Samvadia, so nothing can be added to it.", next: item }); return; }
     const next = [...dropped, item];
+    if (!sameSender(next)) {
+      const contact = (one: IntakeItem) => (one.sender.contact ?? "").trim().toLowerCase();
+      const samePerson = !!contact(item) && dropped.some((one) => contact(one) === contact(item));
+      setRefusal({ text: samePerson ? "This message is not linked to the same reporter as the story here, so they cannot become one story." : `This message is from ${item.sender.name || "another sender"}. One story can only hold messages from one sender.`, next: item });
+      return;
+    }
     const blocked = selectionProblem(next);
-    if (blocked) { setError(blocked); return; }
-    if (!sameSender(next)) { setError("Only stories from the same reporter can become one story. Send or discard this one first."); return; }
-    setError(null); setCheck(null);
+    if (blocked) { setRefusal({ text: blocked, next: item }); return; }
+    setError(null); setCheck(null); setRefusal(null);
     setDropped(next);
     setDraft((current) => fillFromMessages(current, next, edited, item));
   };
@@ -357,10 +371,11 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
   };
 
   const addFiles = (list: FileList | File[]) => {
-    if (!allowed || sending) return;
+    if (!allowed) return;
+    if (sending) { setRefusal({ text: "The story here is still being worked on. Attach the files when it is done.", wait: true }); return; }
     const files = Array.from(list);
-    const refused = refusedFilesMessage(files.filter((file) => !isAllowedFile(file.name)).map((file) => file.name));
-    if (refused) setError(refused);
+    const wrongType = refusedFilesMessage(files.filter((file) => !isAllowedFile(file.name)).map((file) => file.name));
+    if (wrongType) setRefusal({ text: wrongType });
     setRows((current) => {
       const next = [...current];
       const existing = new Set(next.map((row) => `${row.file.name}:${row.file.size}:${row.file.lastModified}`));
@@ -410,6 +425,16 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
   const discard = () => {
     cancelUploadsQuietly(deskUploadHttp, rows.flatMap((row) => (row.uploadId && row.state !== "done" ? [row.uploadId] : [])));
     clear();
+  };
+  /** Leave the draft here and begin again with the message that could not join it */
+  const startWith = (item: IntakeItem) => {
+    if (sending || removing) return;
+    const now = items.find((candidate) => candidate.id === item.id) ?? item;
+    const blocked = selectionProblem([now]);
+    if (blocked) { setRefusal({ text: blocked }); return; }
+    discard();
+    setDropped([now]);
+    setDraft(fillFromMessages(EMPTY_NEW_STORY, [now], new Set(), now));
   };
 
   /** Someone else, or the reporter, changed the story: show their copy and send nothing */
@@ -606,6 +631,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
   const dirty = dropped.length > 0 || rows.length > 0 || !!draft.slug || !!draft.story || !!draft.reporterId || !!draft.newName || !!draft.footagePath
     || !!draft.visualType || !!draft.location || !!draft.category || draft.priority !== "normal";
   const disabled = sending || !allowed || !restored;
+  const refusal = refused?.wait && restored && !sending ? null : refused;
   // Every district the server has; the short list only for a backend without them
   const listed = districts.length ? districts : LOCATIONS;
   const places = !draft.location || listed.some((place) => place.code === draft.location) ? listed : [{ code: draft.location, name: draft.location }, ...listed];
@@ -628,6 +654,18 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
   const guess = !folder.code && !noDistrict ? source?.districtSuggestion ?? null : null;
   const folderOptions = !folder.code || folders.some((district) => district.code === folder.code) ? folders : [{ code: folder.code, name: folder.code }, ...folders];
 
+  // A file dropped beside the panel is not opened by the browser in place of the desk
+  useEffect(() => {
+    const stop = (event: DragEvent) => {
+      if (event.defaultPrevented || !event.dataTransfer?.types.includes("Files")) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "none";
+    };
+    window.addEventListener("dragover", stop);
+    window.addEventListener("drop", stop);
+    return () => { window.removeEventListener("dragover", stop); window.removeEventListener("drop", stop); };
+  }, []);
+
   // Kept for a reload of this tab, once the earlier one has been read back
   const waitingFiles = rows.filter((row) => row.state !== "done").length;
   useEffect(() => {
@@ -648,7 +686,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
         const storyId = event.dataTransfer.getData(STORY_DRAG);
         if (storyId) {
           const item = items.find((candidate) => candidate.id === storyId);
-          if (item) addMessage(item); else setError("That message is no longer in the loaded news. Reload and try again.");
+          if (item) addMessage(item); else setRefusal({ text: "That message is no longer in the loaded news. Reload and try again." });
         } else if (event.dataTransfer.files.length) addFiles(event.dataTransfer.files);
       }}
       sx={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0, backgroundColor: "background.paper", outline: dragging ? "2px solid" : "none", outlineColor: "primary.main", outlineOffset: -2 }}
@@ -657,6 +695,16 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
         {onBack && <IconButton onClick={onBack} aria-label={backLabel}><ArrowLeft size={18} /></IconButton>}
         <Box><Typography sx={{ fontSize: "0.9375rem", fontWeight: 700 }}>New story</Typography><Typography sx={{ fontSize: "0.75rem", color: "text.secondary" }}>Drag a message here or press Add on it, or start typing.</Typography></Box>
       </Box>
+
+      {/* Above the scrolling part, so it is always in view */}
+      {refusal && <Box role="alert" sx={{ mx: 2, mt: 1.5, p: 1.25, border: "1px solid", borderColor: "warning.main", borderRadius: "8px", flexShrink: 0 }}>
+        <Typography sx={{ fontSize: "0.8125rem", fontWeight: 600, color: "warning.main", overflowWrap: "anywhere" }}>{refusal.text}</Typography>
+        {refusal.next && <Typography sx={{ mt: 0.5, fontSize: "0.75rem", color: "text.secondary" }}>{serverAttached ? "Starting a new story only clears this editor. The saved story stays in Samvadia." : "Starting a new story removes the draft here. Its messages stay in Intake."}{edited.size > 0 || waitingFiles > 0 ? ` You will lose ${[edited.size > 0 ? "what you changed here" : "", waitingFiles > 0 ? `${waitingFiles} attached ${waitingFiles === 1 ? "file" : "files"}` : ""].filter(Boolean).join(" and ")}.` : ""}</Typography>}
+        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, mt: 1 }}>
+          {refusal.next && <Button size="small" variant="contained" disabled={disabled || removing} onClick={() => { if (refusal.next) startWith(refusal.next); }}>Start new story with it</Button>}
+          <Button size="small" variant="outlined" onClick={() => setRefusal(null)}>{refusal.next ? "Keep this draft" : "OK"}</Button>
+        </Box>
+      </Box>}
 
       <Box data-testid="new-story-scroll" sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 2, py: 2, display: "flex", flexDirection: "column", gap: 1.75, "& > *": { flexShrink: 0 } }}>
         {!allowed && <Box role="note" sx={{ p: 1.25, border: "1px solid", borderColor: "divider", borderRadius: "8px", color: "text.secondary", fontSize: "0.8125rem" }}>Your role can read Intake but cannot create or approve stories.</Box>}
