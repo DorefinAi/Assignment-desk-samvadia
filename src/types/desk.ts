@@ -183,6 +183,10 @@ export interface IntakeItem {
   district?: District | null;
   kind?: ItemKind;
   footage?: Footage;
+  /** Videos on the camera ingest drive; undefined when the backend has no camera drive */
+  camera?: CameraLink[];
+  /** The message mentions camera ingest */
+  cameraNote?: boolean;
   /** Messages in the story the signed-in user hasn't read; 0 once read. Missing when the reply said nothing
    *  about it (action replies), which keeps whatever count the desk already has. */
   unreadCount?: number;
@@ -368,6 +372,49 @@ export interface FootageSearch {
   /** Everything that matched; `results` may hold fewer */
   total: number;
   results: FootageHit[];
+}
+
+// --- Camera ingest (23 Dec 2026): videos stay on the camera drive, the story keeps links --------------
+export type CameraMatch = "name" | "slug" | "named" | "likely" | "maybe";
+
+export interface CameraVideo {
+  path: string;
+  name: string;
+  /** The address an editor can open */
+  shownPath: string;
+  /** A camera card: a folder of clips */
+  dir: boolean;
+  bytes: number | null;
+  modified: string | null;
+  match: CameraMatch | null;
+  /** Slugs of the other stories it is already on */
+  usedBy: string[];
+}
+
+export interface CameraLink extends CameraVideo {
+  /** name / slug: attached by itself; desk: picked */
+  how: "name" | "slug" | "desk";
+}
+
+export interface CameraLook {
+  suggestions: CameraVideo[];
+  /** Linked paths that are no longer on the drive */
+  missing: string[];
+}
+
+export interface CameraList {
+  day: string;
+  total: number;
+  results: CameraVideo[];
+}
+
+export interface CameraQuery {
+  q: string;
+  /** YYYY-MM-DD; null for the story's own day */
+  day: string | null;
+  days: number;
+  unused: boolean;
+  fresh?: boolean;
 }
 
 export interface FootageSearchQuery {

@@ -15,6 +15,7 @@ import { incomingCount } from "./threadModel";
 
 const cardShadow = "0 1px 0.5px rgba(11, 20, 26, 0.13)";
 
+import CameraPanel from "./CameraPanel";
 import FootagePanel from "./FootagePanel";
 import StoryTags from "./StoryTags";
 import DistrictLine from "./DistrictLine";
@@ -216,6 +217,9 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
       {item.footage && !mediaOnly && <FootagePanel flat compact item={item} footage={item.footage} meta={c.meta}
         onRecheck={canReview ? () => desk.recheckFootage(item.id) : undefined}
         onPick={canPickFootage ? () => setPicking(true) : undefined} viewerContainer={viewerContainer} />}
+
+      {/* Camera ingest: only with a camera drive, on the server's side */}
+      {item.camera && <CameraPanel item={item} meta={c.meta} canEdit={canReview && !item.mergedInto} visible={visible} />}
 
       {/* Brain phase 1: the story's tags, who set each, and the desk's confirm / edit */}
       {canReview && decidable && <DistrictLine item={item} meta={c.meta} busy={acting} exclusive={exclusive} />}

@@ -1,7 +1,7 @@
 // The backend's item JSON (app/serialize.py item_out) and how it becomes the desk's IntakeItem.
 import { API_URL } from "./api";
 import { storyEntryProblem } from "./storyEntry";
-import { AiSuggestion, Attachment, AttachmentKind, DELIVERY_STATUSES, DeliveryStatus, DeskEvent, District, DownloadState, Footage, FOOTAGE_STATUSES, FootageFile, FootagePreviewState, FootageSearch, FootageStatus, FtpListing, IntakeItem, ITEM_KINDS, ItemKind, KindCounts, ParsedSlug, Priority, ReviewState, Source, Stage, ThreadMessage, BrainTags, TagSource, DistrictFlags, DistrictSuggestion, DistrictSuggestionSource, NewStoryInput } from "@/types/desk";
+import { AiSuggestion, Attachment, AttachmentKind, DELIVERY_STATUSES, DeliveryStatus, DeskEvent, District, DownloadState, Footage, FOOTAGE_STATUSES, FootageFile, FootagePreviewState, FootageSearch, FootageStatus, FtpListing, IntakeItem, ITEM_KINDS, ItemKind, KindCounts, ParsedSlug, Priority, ReviewState, Source, Stage, ThreadMessage, BrainTags, CameraLink, CameraMatch, CameraVideo, TagSource, DistrictFlags, DistrictSuggestion, DistrictSuggestionSource, NewStoryInput } from "@/types/desk";
 
 export interface ApiReporter {
   id: string;
@@ -24,6 +24,19 @@ export interface ApiDistrict {
   name: string;
   name_hi?: string | null;
   ftp_folder?: string | null;
+}
+
+/** A video on the camera ingest drive: linked (how) or listed (match, used_by) */
+export interface ApiCameraVideo {
+  path: string;
+  name: string;
+  shown_path: string;
+  dir: boolean;
+  size?: number | null;
+  modified?: string | null;
+  match?: string | null;
+  used_by?: string[] | null;
+  how?: string | null;
 }
 
 export interface ApiFootage {
@@ -138,6 +151,9 @@ export interface ApiItem {
   district?: ApiDistrict | null;
   kind?: string | null;
   footage?: ApiFootage | null;
+  /** Camera ingest links (full desk answers only); missing when no camera drive is connected */
+  camera?: ApiCameraVideo[] | null;
+  camera_note?: boolean | null;
   /** Unread messages for the signed-in user; missing on an older backend */
   unread_count?: number | null;
   /** Brain phase 1 tags (desk answers only); missing on an older backend */
@@ -332,6 +348,15 @@ export function toFootageSearch(raw: { total?: number; results?: { name: string;
   return { total: raw.total ?? results.length, results };
 }
 
+const CAMERA_MATCHES: CameraMatch[] = ["name", "slug", "named", "likely", "maybe"];
+
+export function toCameraVideo(v: ApiCameraVideo): CameraVideo {
+  return { path: v.path, name: v.name, shownPath: v.shown_path, dir: !!v.dir, bytes: v.size ?? null, modified: v.modified ?? null,
+    match: CAMERA_MATCHES.find((m) => m === v.match) ?? null, usedBy: v.used_by ?? [] };
+}
+
+const toCameraLink = (v: ApiCameraVideo): CameraLink => ({ ...toCameraVideo(v), how: v.how === "name" || v.how === "slug" ? v.how : "desk" });
+
 /** Footage endpoints answer with the full item, bare or as {item} like the other actions */
 export const itemOf = (res: ApiItem | { item: ApiItem }): ApiItem => ("item" in res && res.item ? res.item : (res as ApiItem));
 
@@ -501,6 +526,8 @@ export function toIntakeItem(item: ApiItem): IntakeItem {
     district: toDistrict(item.district),
     kind: ITEM_KINDS.includes(item.kind as ItemKind) ? (item.kind as ItemKind) : undefined,
     footage: toFootage(item.footage),
+    camera: Array.isArray(item.camera) ? item.camera.map(toCameraLink) : undefined,
+    cameraNote: !!item.camera_note,
     // Only a number from the API changes the badge; an action reply without the field leaves it as it is
     unreadCount: typeof item.unread_count === "number" ? Math.max(0, item.unread_count) : undefined,
     partial: item.body === undefined || item.media === undefined,
@@ -521,6 +548,9 @@ export function keepDetail(next: ApiItem, prev: ApiItem | undefined): ApiItem {
   return { ...next, story_type: next.story_type !== undefined ? next.story_type : prev.story_type, body: next.body ?? prev.body, media: next.media ?? prev.media, messages: next.messages ?? prev.messages, desk_events: next.desk_events ?? prev.desk_events, brain_tags: next.brain_tags ?? prev.brain_tags,
     // null is an answer ("no suggestion"); only a reply that leaves the field out keeps the earlier one
     district_suggestion: next.district_suggestion !== undefined ? next.district_suggestion : prev.district_suggestion,
+    // [] is an answer (taken off); only a reply that leaves it out keeps the earlier links
+    camera: next.camera !== undefined ? next.camera : prev.camera,
+    camera_note: next.camera_note ?? prev.camera_note,
     district_decided: next.district_decided ?? prev.district_decided,
     // [] is an answer (un-merged); only a reply that leaves the field out keeps the earlier list
     merged_from: next.merged_from !== undefined ? next.merged_from : prev.merged_from,

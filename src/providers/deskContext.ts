@@ -3,7 +3,7 @@
 // What every desk screen reads and calls. Two providers fill it: the demo one (sample data, the default)
 // and the backend one (NEXT_PUBLIC_API_URL set). Screens never know which one they have.
 import { createContext, useContext } from "react";
-import { ActivityEntry, ApproveOutcome, CreateStoryResult, NewStoryInput, District, DistrictChoice, DistrictFlags, EventChoice, FeedEntry, FetchRun, FootageSearch, FootageSearchQuery, FtpFolder, FtpListing, InboxFilters, IntakeItem, KindCounts, MergeOutcome, StoryDraft, TagChoices, TagEdit, TagName, TagSaveResult } from "@/types/desk";
+import { ActivityEntry, CameraList, CameraLook, CameraQuery, ApproveOutcome, CreateStoryResult, NewStoryInput, District, DistrictChoice, DistrictFlags, EventChoice, FeedEntry, FetchRun, FootageSearch, FootageSearchQuery, FtpFolder, FtpListing, InboxFilters, IntakeItem, KindCounts, MergeOutcome, StoryDraft, TagChoices, TagEdit, TagName, TagSaveResult } from "@/types/desk";
 import { Access, Role } from "@/lib/rbac";
 import { DeskUser } from "@/data/users";
 
@@ -123,6 +123,12 @@ export interface DeskContextValue {
   browseFtp: (path: string) => Promise<FtpListing>;
   /** Read-only search of one district's folders around the story's dates */
   searchFootage: (id: string, query: FootageSearchQuery) => Promise<FootageSearch>;
+  /** Camera ingest: likely videos for a story, and linked ones gone from the drive */
+  cameraLook: (id: string) => Promise<CameraLook>;
+  /** Camera ingest: a day's videos for the picker */
+  cameraVideos: (id: string, query: CameraQuery) => Promise<CameraList>;
+  /** Put a camera video on a story, or take it off. Resolves to an error message, or null when saved. */
+  setCamera: (id: string, path: string, on: boolean) => Promise<string | null>;
   /** New story: make a story the desk typed (POST /desk/items). The story joins the list at once. */
   createStory: (input: NewStoryInput) => Promise<CreateStoryResult>;
   /** Read-only search of one district's folders around today, for a story that does not exist yet (New story) */
