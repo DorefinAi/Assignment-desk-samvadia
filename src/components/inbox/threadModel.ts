@@ -27,6 +27,8 @@ export interface AlbumBlock {
   at: string;
   /** That last message: its taken-in time and delivery ticks show with the album's time */
   message: ThreadMessage;
+  /** All of its messages */
+  messages: ThreadMessage[];
 }
 
 export type Block = TextBlock | AlbumBlock;
@@ -147,9 +149,9 @@ export function buildThread(item: ThreadSource): Thread {
       if (words || files.length || subjectChange || m.text.trim() !== words || tiles.length === 0) {
         group.blocks.push({ type: "text", key: m.id, message: m, files, subjectChange });
       }
-      if (tiles.length) addAlbum(group, { type: "album", key: `${m.id}-album`, tiles, files: [], caption: "", at: m.receivedAt, message: m }, email);
+      if (tiles.length) addAlbum(group, { type: "album", key: `${m.id}-album`, tiles, files: [], caption: "", at: m.receivedAt, message: m, messages: [m] }, email);
     } else {
-      addAlbum(group, { type: "album", key: `${m.id}-album`, tiles, files, caption: words, at: m.receivedAt, message: m }, email);
+      addAlbum(group, { type: "album", key: `${m.id}-album`, tiles, files, caption: words, at: m.receivedAt, message: m, messages: [m] }, email);
     }
   }
 
@@ -167,6 +169,7 @@ function addAlbum(group: MessageGroup, album: AlbumBlock, email: boolean) {
     last.caption = [last.caption, album.caption].filter(Boolean).join(" · ");
     last.at = album.at;
     last.message = album.message;
+    last.messages.push(...album.messages);
     return;
   }
   group.blocks.push(album);

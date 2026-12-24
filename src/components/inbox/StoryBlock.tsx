@@ -17,6 +17,7 @@ import { incomingCount } from "./threadModel";
 const cardShadow = "0 1px 0.5px rgba(11, 20, 26, 0.13)";
 
 import CameraPanel from "./CameraPanel";
+import { changesIn } from "./selectionReview";
 import FootagePanel from "./FootagePanel";
 import StoryTags from "./StoryTags";
 import DistrictLine from "./DistrictLine";
@@ -107,7 +108,7 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
   // tab is visible. "Mark as unread" only changes the count, never what arrived, so its badge stays. The
   // newsroom's own replies are not something that arrived.
   const unread = item.unreadCount ?? 0;
-  const arrived = `${incomingCount(item.messages)}|${item.attachments.length}|${item.receivedAt}`;
+  const arrived = `${incomingCount(item.messages)}|${item.attachments.length}|${item.receivedAt}|${changesIn(item)}`;
   const { markRead } = desk;
   const seen = useRef<{ arrived: string; unread: number } | null>(null);
   useEffect(() => {

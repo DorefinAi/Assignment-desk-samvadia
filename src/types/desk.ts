@@ -80,6 +80,15 @@ export interface ThreadMessage {
   direction?: "in" | "out";
   /** When Samvadia took the message in (receivedAt is when the reporter sent it); null when unknown */
   takenInAt?: string | null;
+  /** When its sender edited it in WhatsApp: text is the new one, earlierTexts what it said before, oldest first */
+  editedAt?: string | null;
+  earlierTexts?: string[];
+  /** The story's text does not have the new words: the desk had changed it, or it was decided already */
+  editLeftOut?: boolean;
+  /** When Samvadia took the edit or delete in; empty on the ones put right on 24 Dec 2026 */
+  changedAt?: string | null;
+  /** When its sender deleted it in WhatsApp; the text stays here */
+  deletedAt?: string | null;
   /** WhatsApp delivery state of a newsroom reply; null on the reporter's messages and when unknown */
   deliveryStatus?: DeliveryStatus | null;
   /** When that delivery state was reached */
@@ -192,6 +201,8 @@ export interface IntakeItem {
   /** Messages in the story the signed-in user hasn't read; 0 once read. Missing when the reply said nothing
    *  about it (action replies), which keeps whatever count the desk already has. */
   unreadCount?: number;
+  /** When the desk decided it last */
+  reviewedAt?: string | null;
   /** Brain phase 1: the 7 story tags and who set each; missing on an older backend (the tag row stays hidden) */
   brainTags?: BrainTags;
   /** The district the backend would file the story under, with why; null when it has none, missing on an older
@@ -242,7 +253,9 @@ export type DistrictChoice = { code: string } | { noDistrict: true };
 /** Something the desk should know before a story goes to Octopus; it can still be sent */
 export interface SendWarning { code: string; message: string }
 /** `place`: a place's folder inside the district's. `confirmed`: the warnings already read, by code */
-export interface ApproveOptions { place?: string | null; confirmed?: string[] }
+export interface ApproveOptions { place?: string | null; confirmed?: string[];
+  /** The story's version as last read: refused when it changed since */
+  version?: number }
 
 /** How an approve went: done, refused because the story needs a district first (409 district_needed), or failed
  *  (the desk notice says why) */

@@ -115,6 +115,14 @@ export interface ApiMessage {
   direction?: "in" | "out" | null;
   /** When Samvadia took the message in; received_at stays the time the reporter sent it */
   taken_in_at?: string | null;
+  /** Its sender edited or deleted it in WhatsApp; text is the new one, edits the earlier ones, oldest first */
+  edited_at?: string | null;
+  deleted_at?: string | null;
+  edits?: { at: string | null; text: string }[] | null;
+  /** The story's text does not have the new words */
+  edit_left_out?: boolean | null;
+  /** When Samvadia took the edit or delete in */
+  changed_at?: string | null;
   /** Only on "out" messages */
   delivery_status?: DeliveryStatus | null;
   delivery_status_at?: string | null;
@@ -475,6 +483,11 @@ function toMessage(m: ApiMessage, item: ApiItem): ThreadMessage {
     receivedAt: m.received_at,
     direction: m.direction === "out" ? "out" : "in",
     takenInAt: m.taken_in_at || null,
+    editedAt: m.edited_at || null,
+    deletedAt: m.deleted_at || null,
+    earlierTexts: (m.edits ?? []).map((e) => e.text),
+    editLeftOut: !!m.edit_left_out,
+    changedAt: m.changed_at || null,
     // An unknown value from a newer backend shows no ticks rather than wrong ones
     deliveryStatus: m.delivery_status && DELIVERY_STATUSES.includes(m.delivery_status) ? m.delivery_status : null,
     deliveryStatusAt: m.delivery_status_at || null,
@@ -544,6 +557,7 @@ export function toIntakeItem(item: ApiItem): IntakeItem {
     camera: Array.isArray(item.camera) ? item.camera.map(toCameraLink) : undefined,
     cameraNote: !!item.camera_note,
     // Only a number from the API changes the badge; an action reply without the field leaves it as it is
+    reviewedAt: item.reviewed_at || null,
     unreadCount: typeof item.unread_count === "number" ? Math.max(0, item.unread_count) : undefined,
     partial: item.body === undefined || item.media === undefined,
     brainTags: toBrainTags(item.brain_tags),

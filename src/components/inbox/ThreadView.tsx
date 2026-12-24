@@ -12,6 +12,7 @@ import CopyTextButton from "./CopyTextButton";
 import { Attachment, DeskEvent, IntakeItem } from "@/types/desk";
 import { Stamp, TimeLine, timeLineSx } from "./MessageTime";
 import { Album, FileRows } from "./MediaGrid";
+import ChangeNote from "./ChangeNote";
 import MediaViewer, { ViewerEntry } from "./MediaViewer";
 import { ChatColors, useChatColors } from "./chatTheme";
 import { SOURCE_META } from "@/components/common/shared";
@@ -105,12 +106,21 @@ function TextBubble({ block, first, onRetry, highlight, c }: { block: TextBlock;
           </Typography>
         </Box>
       )}
+      <ChangeNote message={message} c={c} />
     </Box>
   );
 }
 
+/** Which file of a joined album a message sent: "Photo 2", counted as the tiles stand */
+function fileOf(block: AlbumBlock, messageId: string): string {
+  const n = block.tiles.findIndex((file) => file.messageId === messageId);
+  if (n >= 0) return `${block.tiles[n].kind === "video" ? "Video" : "Photo"} ${n + 1}`;
+  return block.files.find((file) => file.messageId === messageId)?.fileName ?? "File";
+}
+
 function AlbumBubble({ block, first, onOpen, onRetry, highlight, c }: { block: AlbumBlock; first: boolean; onOpen: (file: Attachment) => void; onRetry?: (id: string) => void; highlight: string; c: ChatColors }) {
   const flat = useContext(Flat);
+  const deleted = useMemo(() => new Set(block.messages.filter((m) => m.deletedAt).map((m) => m.id)), [block]);
   return (
     <Box sx={{ ...bubbleSx(c, first, flat), p: "3px" }}>
       {block.files.length > 0 && (
@@ -118,7 +128,7 @@ function AlbumBubble({ block, first, onOpen, onRetry, highlight, c }: { block: A
           <FileRows files={block.files} onRetry={onRetry} />
         </Box>
       )}
-      <Album compact={flat} tiles={block.tiles} onOpen={onOpen} />
+      <Album compact={flat} tiles={block.tiles} deleted={deleted} onOpen={onOpen} />
       {block.caption ? (
         <Typography component="div" sx={{ ...TEXT, maxWidth: 343, px: 0.75, pt: 0.5, pb: 0.25, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
           <RichText text={block.caption} highlight={highlight} />
@@ -129,6 +139,7 @@ function AlbumBubble({ block, first, onOpen, onRetry, highlight, c }: { block: A
           <Typography component="span" sx={timeLineSx(c)}><TimeLine message={block.message} at={block.at} c={c} /></Typography>
         </Box>
       )}
+      {block.messages.map((m) => <ChangeNote key={m.id} message={m} c={c} about={block.messages.length > 1 ? fileOf(block, m.id) : undefined} />)}
     </Box>
   );
 }

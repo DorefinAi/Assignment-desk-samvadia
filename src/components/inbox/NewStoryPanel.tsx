@@ -713,7 +713,8 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
         if (footageError) throw new Error(`The story was saved, but the footage taken off here is still on it: ${footageError}`);
       }
       // Uploads can take minutes: approve only what the desk has seen
-      const last = (await readStory(id)).item;
+      const copy = await readStory(id);
+      const last = copy.item;
       if (last.stage !== "new" || last.mergedInto) throw new Error("Someone else has already decided this story. Discard this draft.");
       if (!unchanged(held, last, ownFiles.current)) showChanged(held, last);
       seen.current = last;
@@ -731,7 +732,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
       hold(id);
       approving.current = id;
       keepMore({ approving: id });
-      const result = await approve(id, choice, { place: place || null, confirmed });
+      const result = await approve(id, choice, { place: place || null, confirmed, version: copy.version });
       if (result.status === "district_needed") {
         approving.current = null;
         keepMore({ approving: null });

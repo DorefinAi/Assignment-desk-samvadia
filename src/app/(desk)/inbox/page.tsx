@@ -13,6 +13,7 @@ import SenderConversation from "@/components/inbox/SenderConversation";
 import { NewStoryProvider } from "@/components/inbox/NewStoryDialog";
 import NewStoryPanel from "@/components/inbox/NewStoryPanel";
 import { EmptyState } from "@/components/common/shared";
+import ChangedAfterApproval from "@/components/inbox/ChangedAfterApproval";
 import PaneDivider from "@/components/inbox/PaneDivider";
 
 /** ?source=whatsapp|outlook|all from the overview's stat cards */
@@ -94,6 +95,19 @@ function Inbox({ linkedItem, linkedFrom, linkedQuery }: { linkedItem: string | n
     setSelectedId(id);
     setMobileView("chat");
   }, []);
+  /** An approved story its reporter changed: every filter off, so it is in the chat, and scrolled to */
+  const openChanged = useCallback((id: string) => {
+    setTab("all");
+    setSource("all");
+    setQuery("");
+    openCreated(id);
+    setTimeout(() => {
+      // The chat's own scroll only: scrollIntoView would move the page under the top bar too
+      const card = document.querySelector<HTMLElement>(`[data-story="${CSS.escape(id)}"]`);
+      const chat = card?.closest<HTMLElement>("[data-chat-scroll]");
+      if (card && chat) chat.scrollTop += card.getBoundingClientRect().top - chat.getBoundingClientRect().top - 16;
+    }, 300);
+  }, [openCreated]);
   const openNew = useCallback(() => setMobileView("new"), []);
   const addToNew = useCallback((id: string) => {
     setIncoming((last) => ({ id, n: (last?.n ?? 0) + 1 }));
@@ -132,6 +146,7 @@ function Inbox({ linkedItem, linkedFrom, linkedQuery }: { linkedItem: string | n
     <NewStoryProvider onOpen={openNew} onAdd={addToNew}>
       <Box sx={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", minHeight: 0, overflow: "hidden" }}>
         <Box sx={{ display: { xs: "none", md: "block" }, flexShrink: 0 }}><InboxTopBar {...toolbarProps} /></Box>
+        <ChangedAfterApproval items={items} onOpen={openChanged} />
         <Box
           ref={panes}
           sx={{

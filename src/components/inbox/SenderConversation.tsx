@@ -76,6 +76,7 @@ export default function SenderConversation({ group, onBack, highlight = "", view
       </Box>
       <Box
         ref={scroller}
+        data-chat-scroll
         component="section"
         aria-label={email ? "Emails" : "Messages"}
         onScroll={() => { const element = scroller.current; if (element) atBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80; }}

@@ -773,7 +773,9 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
    *  card opens the district dialog with the backend's suggestion. */
   const approve = useCallback(
     (id: string, district?: DistrictChoice, options?: ApproveOptions): Promise<ApproveOutcome> => queued(id, async () => {
+      const typed = pending.current.has(id) || saving.current.has(id); // saving that moves the version on
       const body = {
+        ...(options?.version !== undefined && !typed ? { version: options.version } : {}),
         ...(!district ? {} : "noDistrict" in district ? { no_district: true } : { district_code: district.code }),
         ...(options?.place ? { place: options.place } : {}),
         confirmed: options?.confirmed ?? [],

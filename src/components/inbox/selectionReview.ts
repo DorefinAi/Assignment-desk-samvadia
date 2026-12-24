@@ -44,12 +44,17 @@ export function reviewPatch(from: StoryDraft, to: StoryDraft): Partial<StoryDraf
   return Object.fromEntries(DRAFT_FIELDS.filter((field) => from[field] !== to[field]).map((field) => [field, to[field]]));
 }
 
+/** What its senders edited or deleted in WhatsApp so far: the count and the story text can stay the same */
+export const changesIn = (item: Pick<IntakeItem, "messages">) =>
+  (item.messages ?? []).filter((m) => m.editedAt || m.deletedAt).map((m) => `${m.id}:${m.editedAt || ""}:${m.deletedAt || ""}`).sort().join("|");
+
 /** Whether a story still reads as it did when the desk opened it */
 export function sameStory(seen: IntakeItem, now: IntakeItem): boolean {
   return now.stage === seen.stage && !now.mergedInto && (now.reporterId ?? "") === (seen.reporterId ?? "")
     && Object.keys(reviewPatch(seen.draft, now.draft)).length === 0
     && (now.visualType ?? "") === (seen.visualType ?? "") && (now.footage?.path ?? "") === (seen.footage?.path ?? "")
-    && now.attachments.length === seen.attachments.length && (now.messages?.length ?? 0) === (seen.messages?.length ?? 0);
+    && now.attachments.length === seen.attachments.length && (now.messages?.length ?? 0) === (seen.messages?.length ?? 0)
+    && changesIn(now) === changesIn(seen);
 }
 
 /** The desk's own edits, put on the latest copy. A field someone else changed meanwhile shows theirs. */

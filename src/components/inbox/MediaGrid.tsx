@@ -175,11 +175,13 @@ interface AlbumProps {
   /** Smaller, even thumbnails inside a single story box. */
   compact?: boolean;
   tiles: Attachment[];
+  /** Messages their sender deleted: their tiles say so */
+  deleted?: Set<string>;
   /** Opens the viewer on this tile; the tile gets focus back when the viewer closes */
   onOpen: (file: Attachment) => void;
 }
 
-export const Album = React.memo(function Album({ tiles, onOpen, compact = false }: AlbumProps) {
+export const Album = React.memo(function Album({ tiles, deleted, onOpen, compact = false }: AlbumProps) {
   const shown = tiles.slice(0, 4);
   const more = tiles.length - shown.length;
   const photos = tiles.filter((t) => t.kind === "image").length;
@@ -188,7 +190,9 @@ export const Album = React.memo(function Album({ tiles, onOpen, compact = false 
   return (
     <Box role="group" aria-label={name} sx={{ position: "relative", display: "grid", gridTemplateColumns: compact ? `repeat(${Math.min(shown.length, 2)}, minmax(0, 1fr))` : shown.length === 1 ? "1fr" : `repeat(2, minmax(0, ${TILE}px))`, gap: compact ? "3px" : `${GAP}px`, width: compact ? (shown.length === 1 ? 80 : 163) : ALBUM_WIDTH, maxWidth: "100%" }}>
       {shown.map((file, i) => (
-        <MediaTile key={file.id} file={file} aspect={compact ? "4 / 3" : tileAspect(shown.length, i, file)} wide={!compact && shown.length === 3 && i === 2} more={i === 3 ? more : 0} onOpen={() => onOpen(file)} />
+        <MediaTile key={file.id} file={file} aspect={compact ? "4 / 3" : tileAspect(shown.length, i, file)} wide={!compact && shown.length === 3 && i === 2} more={i === 3 ? more : 0} onOpen={() => onOpen(file)}>
+          {file.messageId && deleted?.has(file.messageId) && <Box component="span" sx={{ position: "absolute", right: 4, bottom: 4, px: 0.625, borderRadius: "4px", backgroundColor: "#b3261e", color: "#fff", fontSize: "0.6875rem", lineHeight: 1.6 }}>Deleted</Box>}
+        </MediaTile>
       ))}
     </Box>
   );
