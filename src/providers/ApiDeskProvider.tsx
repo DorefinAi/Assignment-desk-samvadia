@@ -7,9 +7,9 @@
 //   access:    each read is asked for only when this person's pages and permissions allow it, so a /reporters- or
 //              /access-only login never gets refusals for the story list
 import React, { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ApproveOutcome, CameraList, CameraLook, CameraQuery, CreateStoryResult, DEFAULT_FILTERS, NewStoryInput, District, DistrictChoice, DistrictFlags, FeedEntry, FetchRun, FootageSearch, FootageSearchQuery, FtpFolder, FtpListing, InboxFilters, IntakeItem, KindCounts, MergeOutcome, needsDecision, StoryDraft, TagChoices, TagEdit, TagName, TagSaveResult, EventChoice } from "@/types/desk";
+import { ApproveOutcome, CameraList, CameraLook, CameraQuery, CreateStoryResult, DEFAULT_FILTERS, NewStoryInput, District, DistrictChoice, DistrictFlags, FeedEntry, FetchRun, Footage, FootageSearch, FootageSearchQuery, FtpFolder, FtpListing, InboxFilters, IntakeItem, KindCounts, MergeOutcome, needsDecision, StoryDraft, TagChoices, TagEdit, TagName, TagSaveResult, EventChoice } from "@/types/desk";
 import { ACCESS_CHANGED, api, API_URL, ApiError, isForbidden } from "@/lib/api";
-import { ApiCameraVideo, toCameraVideo, ApiDistrict, ApiItem, ApiItemList, ApiMergeReply, ApiReporter, ApiUnmergeReply, districtNeeded, itemOf, keepDetail, listTime, MERGE_MAX, mergeRefusal, createStoryItem, rejectBody, toDistrict, toDistrictFlags, toFootageSearch, toFtpListing, toIntakeItem, toKindCounts } from "@/lib/apiItems";
+import { ApiFootage, ApiCameraVideo, toCameraVideo, ApiDistrict, ApiItem, ApiItemList, ApiMergeReply, ApiReporter, ApiUnmergeReply, districtNeeded, itemOf, keepDetail, listTime, MERGE_MAX, mergeRefusal, createStoryItem, rejectBody, toDistrict, toDistrictFlags, toFootage, toFootageSearch, toFtpListing, toIntakeItem, toKindCounts } from "@/lib/apiItems";
 import { matchesFilters, rangeWindow, toIstIso } from "@/lib/ist";
 import { dayOf } from "@/lib/slug";
 import { Access, can, canLoadStories, isRole, Role } from "@/lib/rbac";
@@ -1217,6 +1217,23 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     }
   }, [merge]);
 
+  const hasCamera = items.some((i) => i.camera !== undefined);
+  const cameraVideosNew = useCallback(async ({ q, day, days, unused, fresh }: CameraQuery): Promise<CameraList> => {
+    const params = new URLSearchParams({ q, days: String(days) });
+    if (day) params.set("day", day);
+    if (unused) params.set("unused", "true");
+    if (fresh) params.set("fresh", "true");
+    const raw = await api<{ day: string; total: number; results: ApiCameraVideo[] }>(`/desk/camera/videos?${params}`);
+    return { ...raw, results: raw.results.map(toCameraVideo) };
+  }, []);
+
+  /** POST /desk/footage/files: a picked folder's files, for a story not made yet */
+  const footageOf = useCallback(async (path: string, refresh = false): Promise<Footage> => {
+    const footage = toFootage((await api<{ footage: ApiFootage }>("/desk/footage/files", { method: "POST", body: { path, refresh } })).footage);
+    if (!footage) throw new Error("Could not read the folder.");
+    return footage;
+  }, []);
+
   /** GET /desk/footage/search: the same answer as a story's footage search, for a story not made yet */
   const searchFootageNew = useCallback(async ({ q, days, district, fresh }: FootageSearchQuery): Promise<FootageSearch> => {
     const params = new URLSearchParams({ q, days: String(days) });
@@ -1360,10 +1377,13 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       cameraLook,
       cameraVideos,
       setCamera,
+      hasCamera,
+      cameraVideosNew,
+      footageOf,
       createStory,
       announce,
     }),
-    [shownItems, folders, feed, runs, reviewer, role, access, users, reporters, notice, setNotice, setUserRole, refresh, updateDraft, readStory, saveStory, ensureReporter, resetSlug, generateSlug, setReporter, setTags, tagChoices, eventChoices, tagsUi, approve, mergeStories, unmergeStory, districtFlags, setDistrict, districtChoices, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, filters, setFilters, kindCounts, historyLoading, listFor, historyProblem, listError, storiesAllowed, districts, recheckFootage, setFootage, browseFtp, searchFootage, searchFootageNew, cameraLook, cameraVideos, setCamera, createStory, announce, markRead, markUnread]
+    [hasCamera, cameraVideosNew, footageOf, shownItems, folders, feed, runs, reviewer, role, access, users, reporters, notice, setNotice, setUserRole, refresh, updateDraft, readStory, saveStory, ensureReporter, resetSlug, generateSlug, setReporter, setTags, tagChoices, eventChoices, tagsUi, approve, mergeStories, unmergeStory, districtFlags, setDistrict, districtChoices, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, filters, setFilters, kindCounts, historyLoading, listFor, historyProblem, listError, storiesAllowed, districts, recheckFootage, setFootage, browseFtp, searchFootage, searchFootageNew, cameraLook, cameraVideos, setCamera, createStory, announce, markRead, markUnread]
   );
 
   return <DeskContext.Provider value={value}>{children}</DeskContext.Provider>;

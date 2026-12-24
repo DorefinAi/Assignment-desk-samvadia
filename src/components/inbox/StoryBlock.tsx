@@ -5,7 +5,7 @@
 import React, { memo, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, ListItemIcon, ListItemText, Menu, MenuItem, Typography } from "@mui/material";
-import { ChevronDown, FolderTree, Plus, Rss, Split, XCircle } from "lucide-react";
+import { ChevronDown, FolderSearch, FolderTree, Plus, Rss, Split, XCircle } from "lucide-react";
 import { useDesk } from "@/providers/DeskProvider";
 import { useCan } from "@/hooks/useCan";
 import { IntakeItem } from "@/types/desk";
@@ -52,6 +52,7 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
 
   const [tagsExpanded, setTagsExpanded] = useState(false);
   const [picking, setPicking] = useState(false);
+  const [fetches, setFetches] = useState(0);
   // Un-merge: the confirm is open
   const [unmerging, setUnmerging] = useState(false);
   const [menu, setMenu] = useState<{ top: number; left: number } | null>(null);
@@ -95,10 +96,10 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
     setUnmerging(false);
   };
   const status = storyStatus(item);
-
   const approved = item.stage === "filing" || item.stage === "filed" || item.stage === "published";
   // The reporter's own slug, or the one generated (or merged) since
   const slug = item.draft.slug || item.reporterSlug || "";
+
 
   // Showing the story marks it read for this user, and so does a new message arriving while it shows and the
   // tab is visible. "Mark as unread" only changes the count, never what arrived, so its badge stays. The
@@ -130,7 +131,14 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [arrived, unread, item.id, markRead, visible]);
 
+  const cameraCount = item.camera?.length ?? 0;
+  // Both drives. Drive 20 only when there is something to ask it: a search under way or done, a folder picked by hand, or a slug and district.
+  const refetch = async () => {
+    setFetches((n) => n + 1);
+    if ((item.footage && item.footage.status !== "not_checked") || (item.reporterSlug && item.district)) await desk.recheckFootage(item.id);
+  };
   const mediaOnly = item.attachments.some((a) => a.kind === "image" || a.kind === "video") && !item.draft.body.trim() && !(item.messages ?? []).some((m) => m.direction !== "out" && m.bodyText.trim());
+  const footageRow = !!item.footage && (!mediaOnly || !!item.cameraNote || cameraCount > 0);
   const note = { fontSize: "0.75rem", color: c.meta, lineHeight: 1.45 };
   const quiet = { borderColor: "divider", color: "text.primary", backgroundColor: c.bubble, height: 30, fontSize: "0.75rem" };
   const small = { height: 30, fontSize: "0.75rem" };
@@ -212,6 +220,7 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
             {status}
           </Typography>
         </Box>
+        {slug && <Typography sx={{ mt: 0.25, fontFamily: MONO, fontSize: "0.8125rem", fontWeight: 700, overflowWrap: "anywhere" }}><Box component="span" sx={{ fontFamily: "inherit", fontWeight: 400, color: c.meta }}>Slug </Box>{slug}</Typography>}
         {hint && !warn && <Typography sx={{ ...note, mt: 0.25 }}>{hint}</Typography>}
       </Box>
 
@@ -220,13 +229,10 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
         <ThreadView item={item} onRetry={onRetry} viewerContainer={viewerContainer} highlight={highlight} flat />
       </Box>
       {/* A message that is only photos or videos carries its own visuals: no FTP footage row */}
-        {slug && <Typography sx={{ mt: 0.25, fontFamily: MONO, fontSize: "0.8125rem", fontWeight: 700, overflowWrap: "anywhere" }}><Box component="span" sx={{ fontFamily: "inherit", fontWeight: 400, color: c.meta }}>Slug </Box>{slug}</Typography>}
-      {item.footage && !mediaOnly && <FootagePanel flat compact item={item} footage={item.footage} meta={c.meta}
-        onRecheck={canReview ? () => desk.recheckFootage(item.id) : undefined}
+      {footageRow && item.footage && <FootagePanel flat compact item={item} footage={item.footage} meta={c.meta}
+        cameraCount={cameraCount} camera={item.camera && <CameraPanel item={item} meta={c.meta} canEdit={canReview && !item.mergedInto} visible={visible} round={fetches} />}
+        onRecheck={canReview ? refetch : undefined}
         onPick={canPickFootage ? () => setPicking(true) : undefined} viewerContainer={viewerContainer} />}
-
-      {/* Camera ingest: only with a camera drive, on the server's side */}
-      {item.camera && <CameraPanel item={item} meta={c.meta} canEdit={canReview && !item.mergedInto} visible={visible} />}
 
       {/* Brain phase 1: the story's tags, who set each, and the desk's confirm / edit */}
       {canReview && (decidable || unsaved) && <DistrictLine item={item} meta={c.meta} busy={acting} exclusive={exclusive} unsaved={unsaved} />}
@@ -297,14 +303,19 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
         <ListItemIcon sx={{ color: "error.main" }}><XCircle size={16} /></ListItemIcon>
         <ListItemText>Reject</ListItemText>
       </MenuItem>
+      {/* Only photos or videos: no Footage row, so the picker opens from here */}
+      {!footageRow && item.footage && canPickFootage && <MenuItem onClick={() => { setMenu(null); setPicking(true); }}>
+        <ListItemIcon><FolderSearch size={16} /></ListItemIcon>
+        <ListItemText>Pick folder</ListItemText>
+      </MenuItem>}
+      {canUnmerge && <MenuItem disabled={acting} onClick={() => { setMenu(null); setUnmerging(true); }}>
+        <ListItemIcon><Split size={16} /></ListItemIcon>
+        <ListItemText>Un-merge</ListItemText>
+      </MenuItem>}
     </Menu>
     {rejecting && <RejectDialog headline={item.draft.slug || item.draft.headline || item.id} withTags={desk.tagsUi && !!item.brainTags && !item.brainTags.complete} busy={rejectBusy} onClose={() => !rejectBusy && setRejecting(false)} onReject={doReject} />}
     </>
   );
 }
 
-      {canUnmerge && <MenuItem disabled={acting} onClick={() => { setMenu(null); setUnmerging(true); }}>
-        <ListItemIcon><Split size={16} /></ListItemIcon>
-        <ListItemText>Un-merge</ListItemText>
-      </MenuItem>}
 export default memo(StoryBlock);

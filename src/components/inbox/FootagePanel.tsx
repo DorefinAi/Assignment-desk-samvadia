@@ -1,6 +1,6 @@
 "use client";
 
-// The story's footage on the FTP (contract sections 1 and 3): status, folder path, Re-check and Pick folder,
+// The story's footage: drive 20 (the FTP, contract sections 1 and 3) and drive 19 (camera ingest): status, folder path, Re-fetch and Pick folder,
 // then the files. A backend that makes previews also sends a still and a viewer copy per file: those show as
 // chat-style tiles that open the shared MediaViewer, and the plain file list folds away under them.
 // Only shown when the backend sends `footage`.
@@ -18,13 +18,16 @@ import { duration, fileExt, sizeLabel } from "./threadModel";
 interface FootagePanelProps {
   /** No frame of its own, for use inside a story card */
   flat?: boolean;
-  /** One summary row until expanded, within a story. */
+  /** One line with its buttons, within a story */
   compact?: boolean;
+  /** Drive 19: the story's camera videos and suggestions, under the FTP folder */
+  camera?: React.ReactNode;
+  cameraCount?: number;
   item: IntakeItem;
   footage: Footage;
   /** Secondary text colour of the surface it sits on */
   meta: string;
-  /** Re-check and Pick folder; left out for view-only roles */
+  /** Re-fetch and Pick folder; left out for view-only roles */
   onRecheck?: () => Promise<void>;
   onPick?: () => void;
   /** The media viewer covers this element; the whole screen without it */
@@ -150,7 +153,7 @@ const FootageTiles = React.memo(function FootageTiles({ tiles, meta, onOpen }: F
             ) : (
               <PlaceholderTile entry={t} meta={meta} />
             )}
-            <Typography aria-hidden title={t.file.name} noWrap sx={{ mt: 0.375, px: 0.25, fontSize: "0.75rem", lineHeight: 1.4, color: meta }}>
+            <Typography aria-hidden sx={{ mt: 0.375, px: 0.25, fontSize: "0.75rem", lineHeight: 1.4, color: meta, overflowWrap: "anywhere" }}>
               {t.file.name}
             </Typography>
           </Box>
@@ -164,11 +167,11 @@ function hint(item: IntakeItem, f: Footage): string | null {
   const until = f.waitUntil ? istClock(f.waitUntil) : null;
   switch (f.status) {
     case "not_checked":
-      return !item.reporterSlug || !item.district ? "Nothing to match on: no reporter slug or district. Pick the folder by hand if there is footage." : "Not checked yet.";
+      return !item.reporterSlug || !item.district ? "No slug to search with yet. Pick the folder if there is footage." : "Not checked yet.";
     case "waiting":
       return f.path ? null : `Looking on the FTP for a folder that matches the slug${until ? `. Gives up at ${until}` : ""}.`;
     case "not_found":
-      return "No matching folder turned up in time. Re-check, or pick the folder by hand.";
+      return "No matching folder turned up in time. Re-fetch, or pick the folder by hand.";
     case "found":
       return null;
     default:
@@ -176,15 +179,14 @@ function hint(item: IntakeItem, f: Footage): string | null {
   }
 }
 
-export default function FootagePanel({ item, footage, meta, onRecheck, onPick, viewerContainer, sx, flat = false, compact = false }: FootagePanelProps) {
-  const [expanded, setExpanded] = useState(false);
+export default function FootagePanel({ item, footage, meta, onRecheck, onPick, viewerContainer, sx, flat = false, compact = false, camera, cameraCount = 0 }: FootagePanelProps) {
   const [checking, setChecking] = useState(false);
   const [copied, setCopied] = useState(false);
   /** The plain file list under the tiles; folded away until asked for */
   const [listOpen, setListOpen] = useState(false);
   /** The file open in the viewer, by key, so a refetch that adds stills keeps the same file open */
   const [openKey, setOpenKey] = useState<string | null>(null);
-  const note = hint(item, footage);
+  const note = cameraCount > 0 && !footage.path ? null : hint(item, footage);
 
   useEffect(() => {
     if (!copied) return;
@@ -249,33 +251,23 @@ export default function FootagePanel({ item, footage, meta, onRecheck, onPick, v
 
   return (
     <Box component="section" aria-labelledby={`footage-${item.id}`} sx={{ ...(flat ? {} : { borderRadius: "12px", border: "1px solid", borderColor: "divider", backgroundColor: "background.paper" }), color: "text.primary", px: compact ? 1.75 : 2, py: compact ? 1 : 1.5, ...sx }}>
-      {compact && (
-        <Button component="button" fullWidth onClick={() => setExpanded((v) => !v)}
-          aria-label={expanded ? "Hide footage details" : "Show footage details"}
-          aria-expanded={expanded} aria-controls={expanded ? `footage-details-${item.id}` : undefined}
-          sx={{ justifyContent: "flex-start", gap: 1, p: 0, minHeight: 36, color: "text.primary", textAlign: "left", flexWrap: "wrap" }}>
-          <Typography id={`footage-${item.id}`} component="span" sx={{ fontSize: "0.8125rem", fontWeight: 600 }}>Footage</Typography>
-          <FootageTag footage={footage} />
-          <Typography component="span" sx={{ fontSize: "0.75rem", color: meta }}>{files.length} {files.length === 1 ? "file" : "files"}</Typography>
-          {making && <Typography component="span" sx={{ fontSize: "0.75rem", color: meta }}>Previews {making.done}/{making.total}</Typography>}
-          {failedPreviews > 0 && <Typography component="span" sx={{ fontSize: "0.75rem", color: "error.main" }}>{failedPreviews} failed</Typography>}
-          <ChevronDown size={15} aria-hidden style={{ marginLeft: "auto", transform: expanded ? "rotate(180deg)" : undefined }} />
-        </Button>
-      )}
-      {(!compact || expanded) && <Box id={`footage-details-${item.id}`} sx={compact ? { pt: 1 } : undefined}>
       <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
-        {!compact && <Typography id={`footage-${item.id}`} component="h3" sx={{ fontSize: "0.875rem", fontWeight: 600 }}>
+        <Typography id={`footage-${item.id}`} component="h3" sx={{ fontSize: compact ? "0.8125rem" : "0.875rem", fontWeight: 600 }}>
           Footage
+        </Typography>
+        {(cameraCount === 0 || footage.path) && <FootageTag footage={footage} />}
+        {(files.length > 0 || cameraCount > 0) && <Typography component="span" sx={{ fontSize: "0.75rem", color: meta }}>
+          {[files.length > 0 ? `${files.length} on drive 20` : "", cameraCount > 0 ? `${cameraCount} on drive 19` : ""].filter(Boolean).join(" · ")}
         </Typography>}
-        {!compact && <FootageTag footage={footage} />}
+        {failedPreviews > 0 && <Typography component="span" sx={{ fontSize: "0.75rem", color: "error.main" }}>{failedPreviews} without a preview</Typography>}
         <Box sx={{ flex: 1 }} />
         {onRecheck && (
           <Button size="small" variant="outlined" onClick={recheck} disabled={checking} startIcon={checking ? <CircularProgress size={13} color="inherit" /> : <RefreshCw size={14} />} sx={quietButton}>
-            {checking ? "Checking" : "Re-check"}
+            {checking ? "Fetching" : "Re-fetch"}
           </Button>
         )}
         {onPick && (
-          <Button size="small" variant="outlined" onClick={onPick} startIcon={<FolderSearch size={14} />} sx={quietButton}>
+          <Button size="small" variant="outlined" onClick={onPick} startIcon={<FolderSearch size={14} />} aria-haspopup="dialog" sx={quietButton}>
             Pick folder
           </Button>
         )}
@@ -323,7 +315,7 @@ export default function FootagePanel({ item, footage, meta, onRecheck, onPick, v
                     <Box component="span" sx={{ display: "inline-flex", color: meta }} aria-hidden>
                       <Icon size={15} />
                     </Box>
-                    <Box component="span" title={file.name} sx={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: 500 }}>
+                    <Box component="span" title={file.name} sx={{ overflowWrap: "anywhere", fontWeight: 500 }}>
                       {file.name}
                     </Box>
                     <Box component="span" sx={{ color: meta, fontVariantNumeric: "tabular-nums", textAlign: "right" }}>
@@ -357,7 +349,7 @@ export default function FootagePanel({ item, footage, meta, onRecheck, onPick, v
         </>
       )}
 
-      </Box>}
+      {camera}
       {entries.length > 0 && <MediaViewer entries={entries} index={openIndex < 0 ? null : openIndex} onIndex={onIndex} onClose={onClose} container={viewerContainer} />}
     </Box>
   );

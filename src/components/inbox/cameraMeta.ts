@@ -40,3 +40,8 @@ export function takeTurn(run: (done: () => void) => void): () => void {
   }));
   return () => { cancelled = true; release(); };
 }
+
+const MINUTE = 60_000;
+/** Nothing found yet: how long until the next look, for a story this old (as the server looks for FTP footage). Null: no
+ *  more looks by itself; Re-fetch starts over. */
+export const lookAgainMs = (age: number): number | null => (age < 10 * MINUTE ? 3 * MINUTE : age < 240 * MINUTE ? 15 * MINUTE : null);

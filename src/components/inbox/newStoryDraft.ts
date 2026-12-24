@@ -1,4 +1,4 @@
-import { IntakeItem, Priority, StoryDraft } from "@/types/desk";
+import { CameraVideo, IntakeItem, Priority, StoryDraft } from "@/types/desk";
 import { headlineFromStory, storyEdit } from "@/lib/storyEntry";
 import { keepEdits, proposedStory, sameStory, storedDraft } from "./selectionReview";
 
@@ -12,6 +12,8 @@ export interface NewStoryDraftState {
   category: string;
   priority: Priority;
   footagePath: string | null;
+  /** Videos picked on drive 19: linked to the story when it is sent, never copied */
+  camera?: CameraVideo[];
 }
 
 export type EditedField = "slug" | "story" | "reporter" | "visualType" | "location" | "category" | "priority" | "footagePath";
@@ -110,10 +112,14 @@ export function refill(draft: NewStoryDraftState, was: IntakeItem[], next: Intak
     draft: {
       slug: own("slug", "slug"), story: merged.draft.story, reporterId: own("reporter", "reporterId"), newName: draft.newName,
       visualType: own("visualType", "visualType"), location: own("location", "location"), category: own("category", "category"),
-      priority: own("priority", "priority"), footagePath: own("footagePath", "footagePath"),
+      priority: own("priority", "priority"), footagePath: own("footagePath", "footagePath"), camera: draft.camera,
     },
   };
 }
+
+/** Videos picked here that the story does not have yet: linked when it is sent */
+export const cameraToLink = (draft: Pick<NewStoryDraftState, "camera">, item: Pick<IntakeItem, "camera">): CameraVideo[] =>
+  (draft.camera ?? []).filter((video) => !item.camera?.some((link) => link.path === video.path));
 
 /** Everything the desk set itself, and nothing that came from messages that have left the panel */
 export function onlyTyped(draft: NewStoryDraftState, edited: ReadonlySet<EditedField>): NewStoryDraftState {
@@ -121,7 +127,7 @@ export function onlyTyped(draft: NewStoryDraftState, edited: ReadonlySet<EditedF
   return {
     slug: keep("slug", "slug"), story: keep("story", "story"), reporterId: keep("reporter", "reporterId"), newName: draft.newName,
     visualType: keep("visualType", "visualType"), location: keep("location", "location"), category: keep("category", "category"),
-    priority: keep("priority", "priority"), footagePath: keep("footagePath", "footagePath"),
+    priority: keep("priority", "priority"), footagePath: keep("footagePath", "footagePath"), camera: draft.camera,
   };
 }
 

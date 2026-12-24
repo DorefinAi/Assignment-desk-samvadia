@@ -22,7 +22,7 @@ test("nothing known: no folder is guessed", () => {
 });
 
 const memory = () => { const m = new Map<string, string>(); return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) }; };
-const kept: KeptDraft = { who: "Asha", draft: { ...EMPTY_NEW_STORY, story: "Fire" }, edited: ["story"], dropped: [{ id: "a" } as never], seen: null, ownFiles: 0, approving: null, made: null, pinned: false, mine: null, target: null, clientId: "c1", filing: "KOT", noDistrict: false, files: 2 };
+const kept: KeptDraft = { who: "Asha", draft: { ...EMPTY_NEW_STORY, story: "Fire" }, edited: ["story"], dropped: [{ id: "a" } as never], seen: null, ownFiles: 0, linkedHere: ["v"], approving: null, made: null, pinned: false, mine: null, target: null, clientId: "c1", filing: "KOT", noDistrict: false, files: 2 };
 
 test("a kept draft comes back whole, only for the same person, and is gone once cleared", () => {
   const m = memory();

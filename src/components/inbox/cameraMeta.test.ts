@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cameraDetails, otherDay, takeTurn, videoSize } from "./cameraMeta";
+import { cameraDetails, otherDay, takeTurn, videoSize, lookAgainMs } from "./cameraMeta";
 import { toCameraVideo } from "../../lib/apiItems";
 
 test("sizes read as MB or GB, a card as a folder", () => {
@@ -32,4 +32,9 @@ test("pictures are asked for one at a time, and a cancelled one is skipped", asy
   first();
   await new Promise((r) => setTimeout(r, 5));
   assert.deepEqual(ran, ["a", "c"]);
+});
+
+test("looked for every 3 minutes for 10 minutes, then every 15 up to 4 hours", () => {
+  const min = 60_000;
+  assert.deepEqual([0, 9, 10, 239, 240].map((m) => lookAgainMs(m * min)), [3 * min, 3 * min, 15 * min, 15 * min, null]);
 });

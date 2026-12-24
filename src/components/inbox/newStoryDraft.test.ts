@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { IntakeItem, StoryDraft } from "@/types/desk";
-import { EditedField, EMPTY_NEW_STORY, fillFromMessages, mergedAs, onlyTyped, refill, sameSender, sendProblem, slugOutdated, slugText, takeLatest, unchanged, wantedDraft } from "./newStoryDraft";
+import { cameraToLink, EditedField, EMPTY_NEW_STORY, fillFromMessages, mergedAs, onlyTyped, refill, sameSender, sendProblem, slugOutdated, slugText, takeLatest, unchanged, wantedDraft } from "./newStoryDraft";
 import { reviewPatch } from "./selectionReview";
 import { activeSenderKey, groupBySender } from "./senderGroups";
 
@@ -170,4 +170,13 @@ test("a slug is made from the email's subject too, and from a story typed by the
   const mail = story("a", A);
   assert.equal(slugText([mail], fillFromMessages(EMPTY_NEW_STORY, [mail], new Set<EditedField>())).startsWith(`${mail.draft.headline}\n`), true);
   assert.equal(slugText([], { ...EMPTY_NEW_STORY, story: "Typed here" }), "Typed here");
+});
+
+test("drive 19 videos picked here stay when messages change, and only the missing ones are linked", () => {
+  const video = (path: string) => ({ path, name: path }) as never;
+  const draft = { ...EMPTY_NEW_STORY, camera: [video("a"), video("b")] };
+  assert.deepEqual(onlyTyped(draft, new Set()).camera, draft.camera);
+  assert.deepEqual(cameraToLink(draft, { camera: [{ path: "a" } as never] }), [video("b")]);
+  assert.equal(cameraToLink(draft, { camera: undefined }).length, 2);
+  assert.deepEqual(cameraToLink(EMPTY_NEW_STORY, { camera: [] }), []);
 });

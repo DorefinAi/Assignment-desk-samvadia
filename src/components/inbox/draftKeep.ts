@@ -16,6 +16,8 @@ export interface KeptDraft {
   /** The saved story as last read back, and the files sent from here since */
   seen: IntakeItem | null;
   ownFiles: number;
+  /** Drive 19 videos put on the story from here: taken off again if the desk removes them */
+  linkedHere: string[];
   /** Approve was asked for on this story and its answer had not come */
   approving: string | null;
   made: (MadeSlug & { parts: SlugParts }) | null;
@@ -46,7 +48,7 @@ export function keptDraft(who: string, from: Store | null = store()): KeptDraft 
   try {
     const kept = JSON.parse(from?.getItem(KEY) ?? "null") as KeptDraft | null;
     if (!kept || kept.who !== who || typeof kept.draft?.story !== "string") return null;
-    return { ...kept, draft: { ...EMPTY_NEW_STORY, ...kept.draft }, edited: kept.edited ?? [], dropped: kept.dropped ?? [], seen: kept.seen ?? null, ownFiles: kept.ownFiles ?? 0, approving: kept.approving ?? null, made: kept.made ?? null, pinned: !!kept.pinned, mine: kept.mine ?? null, files: kept.files ?? 0 };
+    return { ...kept, draft: { ...EMPTY_NEW_STORY, ...kept.draft }, edited: kept.edited ?? [], dropped: kept.dropped ?? [], seen: kept.seen ?? null, ownFiles: kept.ownFiles ?? 0, linkedHere: kept.linkedHere ?? [], approving: kept.approving ?? null, made: kept.made ?? null, pinned: !!kept.pinned, mine: kept.mine ?? null, files: kept.files ?? 0 };
   } catch {
     return null;
   }

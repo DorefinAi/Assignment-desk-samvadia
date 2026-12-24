@@ -1,18 +1,15 @@
 "use client";
 
 // Camera footage: the story's videos on the camera ingest drive. Exact names attach by themselves on the server; the rest
-// are suggestions the desk confirms with Use, or picks in CameraPickerDialog. Only links are saved: the drive is never changed.
+// are suggestions the desk confirms with Use, or picks from drive 19 in the footage picker. Only links are saved: the drive is never changed.
 import React, { useEffect, useRef, useState } from "react";
 import { Box, Button, CircularProgress, IconButton, Tooltip, Typography } from "@mui/material";
-import { Check, Copy, Video, X } from "lucide-react";
+import { Check, Copy, X } from "lucide-react";
 import { CameraLook, CameraVideo, IntakeItem } from "@/types/desk";
 import { useDesk } from "@/providers/DeskProvider";
 import CameraStill from "./CameraStill";
-import CameraPickerDialog from "./CameraPickerDialog";
-import { cameraDetails, MATCH_LABEL } from "./cameraMeta";
+import { cameraDetails, lookAgainMs, MATCH_LABEL } from "./cameraMeta";
 
-/** Nothing found, or the drive did not answer: looked at again this often while the story is on screen */
-const LOOK_AGAIN_MS = 30_000;
 
 interface CameraPanelProps {
   item: IntakeItem;
@@ -20,9 +17,11 @@ interface CameraPanelProps {
   canEdit: boolean;
   /** False while the chat is off screen: nothing is asked then */
   visible: boolean;
+  /** Counts up with each press of Re-fetch */
+  round?: number;
 }
 
-export default function CameraPanel({ item, meta, canEdit, visible }: CameraPanelProps) {
+export default function CameraPanel({ item, meta, canEdit, visible, round = 0 }: CameraPanelProps) {
   const { cameraLook, setCamera } = useDesk();
   const links = item.camera ?? [];
   const [look, setLook] = useState<CameraLook | null>(null);
@@ -30,7 +29,6 @@ export default function CameraPanel({ item, meta, canEdit, visible }: CameraPane
   const [lookError, setLookError] = useState<string | null>(null);
   const [looking, setLooking] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  const [picking, setPicking] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
   const [near, setNear] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -38,7 +36,7 @@ export default function CameraPanel({ item, meta, canEdit, visible }: CameraPane
   const asking = useRef(false); // a look still on its way: the next turn waits for it
   const linkKey = links.map((l) => l.path).join("|");
   // One look per story, only when it is on screen and there is something to say: a note about ingest, or links to check
-  const wanted = visible && near && (!!item.cameraNote || links.length > 0);
+  const wanted = visible && near && (!!item.cameraNote || links.length > 0 || round > 0);
 
   useEffect(() => {
     const el = box.current;
@@ -58,20 +56,24 @@ export default function CameraPanel({ item, meta, canEdit, visible }: CameraPane
       (err: unknown) => { if (live) { setLookError(err instanceof Error ? err.message : "Could not read the camera drive."); answered(); } }
     );
     return () => { live = false; asking.current = false; };
-  }, [wanted, cameraLook, item.id, linkKey, attempt]);
+  }, [wanted, cameraLook, item.id, linkKey, attempt, round]);
 
+  const began = useRef(0); // the last press of Re-fetch: the quick looks start over
+  useEffect(() => { if (round > 0) began.current = Date.now(); }, [round]);
   const notFound = !!look && links.length === 0 && look.suggestions.length === 0;
-  const lookAgain = wanted && !picking && (!!lookError || notFound);
+  const lookAgain = wanted && (!!lookError || notFound);
   useEffect(() => {
     if (!lookAgain) return;
+    const wait = lookAgainMs(Date.now() - Math.max(Date.parse(item.receivedAt) || 0, began.current));
+    if (wait === null) return;
     const timer = setInterval(() => {
       const at = box.current?.getBoundingClientRect();
       // Only for a story someone can see: not in a hidden tab, not scrolled away
       if (asking.current || document.hidden || !at || at.bottom < 0 || at.top > window.innerHeight) return;
       setAttempt((n) => n + 1);
-    }, LOOK_AGAIN_MS);
+    }, wait);
     return () => clearInterval(timer);
-  }, [lookAgain]);
+  }, [lookAgain, item.receivedAt, attempt, round]);
 
   const retry = () => { if (looking) return; setLooking(true); setAttempt((n) => n + 1); };
 
@@ -107,17 +109,10 @@ export default function CameraPanel({ item, meta, canEdit, visible }: CameraPane
   );
 
   return (
-    <Box ref={box} component="section" aria-label="Camera footage" sx={{ px: 1.75, py: 1 }}>
-      <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
-        <Video size={15} aria-hidden />
-        <Typography component="h3" sx={{ fontSize: "0.8125rem", fontWeight: 600 }}>Camera footage</Typography>
-        {links.length > 0 && <Typography sx={{ fontSize: "0.75rem", color: meta }}>{links.length} {links.length === 1 ? "video" : "videos"}</Typography>}
-        {canEdit && <Button size="small" variant="outlined" onClick={() => setPicking(true)} aria-haspopup="dialog" sx={{ ...quiet, ml: "auto" }}>Pick from camera ingest</Button>}
-      </Box>
-
+    <Box ref={box} component="section" aria-label="Drive 19 footage">
       {links.length > 0 && (
         <Box component="ul" aria-label="Videos on this story" sx={{ listStyle: "none", m: 0, p: 0 }}>
-          {links.map((v) => row(v, [v.how === "desk" ? "Picked by the desk" : "Attached by itself", cameraDetails(v)].filter(Boolean).join(" · "), (
+          {links.map((v) => row(v, [v.how === "desk" ? "Drive 19 · picked by the desk" : "Drive 19 · attached by itself", cameraDetails(v)].filter(Boolean).join(" · "), (
             <>
               <Tooltip title={copied === v.path ? "Copied" : "Copy path"}>
                 <IconButton size="small" aria-label={`Copy the path of ${v.name}`} onClick={() => navigator.clipboard?.writeText(v.shownPath).then(() => setCopied(v.path), () => undefined)}>
@@ -134,7 +129,7 @@ export default function CameraPanel({ item, meta, canEdit, visible }: CameraPane
 
       {suggestions.length > 0 && (
         <>
-          <Typography sx={{ mt: 0.75, fontSize: "0.75rem", fontWeight: 600, color: meta }}>Could be this story&apos;s</Typography>
+          <Typography sx={{ mt: 0.75, fontSize: "0.75rem", fontWeight: 600, color: meta }}>On drive 19, could be this story&apos;s</Typography>
           <Box component="ul" aria-label="Suggested videos" sx={{ listStyle: "none", m: 0, p: 0 }}>
             {suggestions.map((v) => row(v, [v.match ? MATCH_LABEL[v.match] : "", cameraDetails(v)].filter(Boolean).join(" · "), canEdit ? (
               <Button size="small" variant="outlined" disabled={busy !== null} aria-label={`Use ${v.name}`} onClick={() => change(v.path, true)} sx={quiet}>
@@ -161,7 +156,6 @@ export default function CameraPanel({ item, meta, canEdit, visible }: CameraPane
         </Box>
       )}
       {error && <Typography role="alert" sx={{ mt: 0.5, fontSize: "0.75rem", color: "error.main" }}>{error}</Typography>}
-      {picking && <CameraPickerDialog item={item} onClose={() => setPicking(false)} />}
     </Box>
   );
 }

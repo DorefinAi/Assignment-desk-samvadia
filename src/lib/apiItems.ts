@@ -324,7 +324,7 @@ function toFootageFile(x: ApiFootageFile, folder: string | null): FootageFile {
   };
 }
 
-function toFootage(f: ApiFootage | null | undefined): Footage | undefined {
+export function toFootage(f: ApiFootage | null | undefined): Footage | undefined {
   if (!f || !FOOTAGE_STATUSES.includes(f.status as FootageStatus)) return undefined;
   const files = (f.files ?? []).filter((x) => !isHelperFile(x.name)).map((x) => toFootageFile(x, f.path ?? null));
   const total = f.previews?.total;
