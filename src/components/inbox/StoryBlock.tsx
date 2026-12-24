@@ -1,7 +1,7 @@
 "use client";
 
 
-// One story inside a reporter's chat: drag it (or press Add) into New story; Reject is a button on it; right-click also has Un-merge.
+// One story inside a reporter's chat: drag it (or press Add) into New story; Reject is a button on a card with news text; right-click also has Un-merge.
 import React, { memo, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, ListItemIcon, ListItemText, Menu, MenuItem, Typography } from "@mui/material";
@@ -81,7 +81,9 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
   const decidable = item.stage === "new";
   // Approved, but its files found no folder: another district saves them (the server allows it only then)
   const unsaved = !decidable && item.intakeState === "ftp_failed" && !item.folderId && desk.districtFlags?.noDistrict === false;
-  const problem = (!item.draft.slug || unsaved) && item.intakeNote ? item.intakeNote : !item.draft.headline.trim() && !item.draft.body.trim() ? "Add story text first." : item.draft.slug && slugError(item.draft.slug, item.draft.locationCode) ? "Fix the slug first." : downloading ? `Waiting for ${downloading} ${downloading === 1 ? "file" : "files"} to download.` : null;
+  /** News text to judge: only then is Reject a button on the card; right-click has it on every card. Without any, nothing asks for text either (owner, 24 Dec 2026) */
+  const hasText = !!item.draft.body.trim() || (item.messages ?? []).some((m) => m.direction !== "out" && !!m.bodyText.trim());
+  const problem = (!item.draft.slug || unsaved) && item.intakeNote ? item.intakeNote : hasText && !item.draft.headline.trim() && !item.draft.body.trim() ? "Add story text first." : item.draft.slug && slugError(item.draft.slug, item.draft.locationCode) ? "Fix the slug first." : downloading ? `Waiting for ${downloading} ${downloading === 1 ? "file" : "files"} to download.` : null;
   const busy = item.stage === "filing" || item.stage === "filed";
   const sentBack = item.reviewState === "sent_back";
   // Every story not yet decided can be approved or rejected; held and sent back are from before the desk had only
@@ -137,7 +139,7 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
     setFetches((n) => n + 1);
     if ((item.footage && item.footage.status !== "not_checked") || (item.reporterSlug && item.district)) await desk.recheckFootage(item.id);
   };
-  const mediaOnly = item.attachments.some((a) => a.kind === "image" || a.kind === "video") && !item.draft.body.trim() && !(item.messages ?? []).some((m) => m.direction !== "out" && m.bodyText.trim());
+  const mediaOnly = !hasText && item.attachments.some((a) => a.kind === "image" || a.kind === "video");
   const footageRow = !!item.footage && (!mediaOnly || !!item.cameraNote || cameraCount > 0);
   const note = { fontSize: "0.75rem", color: c.meta, lineHeight: 1.45 };
   const quiet = { borderColor: "divider", color: "text.primary", backgroundColor: c.bubble, height: 30, fontSize: "0.75rem" };
@@ -269,8 +271,8 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
         )}
       </Box>}
 
-      {available && <Box sx={{ display: "flex", justifyContent: "flex-end", gap: 0.75, px: 1.5, py: 0.75 }}>
-        <Button variant="outlined" size="small" color="error" disabled={rejectBusy} aria-haspopup="dialog" onClick={() => setRejecting(true)} startIcon={<XCircle size={13} />} sx={{ ...small, backgroundColor: c.bubble }}>Reject</Button>
+      {available && (hasText || newStory) && <Box sx={{ display: "flex", justifyContent: "flex-end", gap: 0.75, px: 1.5, py: 0.75 }}>
+        {hasText && <Button variant="outlined" size="small" color="error" disabled={rejectBusy} aria-haspopup="dialog" onClick={() => setRejecting(true)} startIcon={<XCircle size={13} />} sx={{ ...small, backgroundColor: c.bubble }}>Reject</Button>}
         {newStory && <Button variant="outlined" size="small" onClick={() => newStory.add(item.id)} startIcon={<Plus size={13} />} sx={quiet}>Add to New story</Button>}
       </Box>}
 
