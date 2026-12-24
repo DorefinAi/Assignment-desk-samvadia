@@ -11,6 +11,8 @@ export interface Reporter {
   name: string;
   slugCode: string;
   districtCode: string;
+  /** Optional and only shown: the folder and the slug go by the district */
+  subDistrict: string;
   emails: string[];
   /** Every WhatsApp number (digits with country code), the first one first */
   phones: string[];
@@ -26,7 +28,7 @@ function phonesOf(r: ApiReporter): string[] {
 
 export function toReporter(r: ApiReporter): Reporter {
   const emails = Array.isArray(r.emails) ? r.emails.filter(Boolean) : r.email ? [r.email] : [];
-  return { id: r.id, name: r.name, slugCode: r.slug_code, districtCode: r.district_code ?? r.city_code ?? "", emails, phones: phonesOf(r), active: r.active ?? true };
+  return { id: r.id, name: r.name, slugCode: r.slug_code, districtCode: r.district_code ?? r.city_code ?? "", subDistrict: r.sub_district ?? "", emails, phones: phonesOf(r), active: r.active ?? true };
 }
 
 function body(r: ReporterInput, districtName: string | null) {
@@ -35,6 +37,7 @@ function body(r: ReporterInput, districtName: string | null) {
     name: r.name.trim(),
     slug_code: r.slugCode.trim().toUpperCase(),
     district_code: code || null,
+    sub_district: r.subDistrict.trim() || null,
     emails: r.emails,
     phones: r.phones,
     phone: r.phones[0] ?? null,

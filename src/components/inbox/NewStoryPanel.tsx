@@ -25,6 +25,7 @@ import CopyTextButton from "./CopyTextButton";
 import UploadDialog from "./UploadDialog";
 import { istStamp } from "@/lib/ist";
 import ReporterPicker from "./ReporterPicker";
+import SubDistrictField from "@/components/reporters/SubDistrictField";
 import { CameraSide, FootagePickerDialog } from "./FtpPickerDialog";
 import CameraStill from "./CameraStill";
 import { cameraDetails } from "./cameraMeta";
@@ -556,11 +557,11 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
     try {
       let reporterId = createdReporter.current?.id || draft.reporterId;
       if (!reporterId && draft.newName.trim()) {
-        const added = await ensureReporter(draft.newName.trim(), folder.code);
+        const added = await ensureReporter(draft.newName.trim(), folder.code, subDistrict);
         createdReporter.current = added;
         reporterId = added.id;
-        setDraft((current) => ({ ...current, reporterId: added.id, newName: "" }));
-        keepMore({ draft: { ...draft, reporterId: added.id, newName: "" } });
+        setDraft((current) => ({ ...current, reporterId: added.id, newName: "", subDistrict: undefined }));
+        keepMore({ draft: { ...draft, reporterId: added.id, newName: "", subDistrict: undefined } });
         if (made && draft.slug && added.slugCode.toUpperCase() !== reporterCode(draft.newName.trim(), reporters)) {
           // Someone had that code before: the slug on screen ends in a name that is not this reporter's
           setCheck(`The reporter is saved with the code ${added.slugCode}. Check the slug, then press Send to Octopus.`);
@@ -789,6 +790,8 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
   // The place picked for this district; nothing for another one
   const place = draft.place?.district === folder.code && folderPlaces.some((p) => p.folder === draft.place?.folder) ? draft.place.folder : "";
   const placeName = folderPlaces.find((p) => p.folder === place)?.name ?? "";
+  // Of the reporter being added, in the district they are saved with
+  const subDistrict = draft.subDistrict?.district === folder.code ? draft.subDistrict.name : "";
   const districtMissing = !folder.code && (!noDistrict || !!draft.newName.trim()) && (!!draft.reporterId || !!draft.newName.trim());
   const guess = !folder.code && !noDistrict ? source?.districtSuggestion ?? null : null;
   const folderOptions = !folder.code || folders.some((district) => district.code === folder.code) ? folders : [{ code: folder.code, name: folder.code }, ...folders];
@@ -957,7 +960,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
           </Box>
         </Box>
 
-        <ReporterPicker key={pickerRound} newName={draft.newName} reporters={reporters} value={draft.reporterId} disabled={disabled} onReporter={(id) => { mark("reporter"); createdReporter.current = null; if (pinned.current) { pinned.current = false; setFilingDistrict(""); } patch({ reporterId: id }); }} onName={(name) => { mark("reporter"); createdReporter.current = null; if (pinned.current) { pinned.current = false; setFilingDistrict(""); } patch({ newName: name, ...(name ? { reporterId: "" } : {}) }); }} />
+        <ReporterPicker key={pickerRound} newName={draft.newName} reporters={reporters} value={draft.reporterId} disabled={disabled} onReporter={(id) => { mark("reporter"); createdReporter.current = null; if (pinned.current) { pinned.current = false; setFilingDistrict(""); } patch({ reporterId: id, subDistrict: undefined }); }} onCancelName={() => patch({ subDistrict: undefined })} onName={(name) => { mark("reporter"); createdReporter.current = null; if (pinned.current) { pinned.current = false; setFilingDistrict(""); } patch({ newName: name, ...(name ? { reporterId: "" } : {}) }); }} />
         <Box>
           <TextField select fullWidth size="small" label="Save in folder" value={folder.code || (noDistrict ? "none" : "")} disabled={disabled} error={districtMissing && !guess}
             onChange={(event) => { const code = event.target.value; pinned.current = false; setNoDistrict(code === "none"); setFilingDistrict(code === "none" ? "" : code); }}
@@ -976,6 +979,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
             </TextField>
           )}
           {guess && <Button size="small" variant="outlined" disabled={disabled} onClick={() => { pinned.current = false; setFilingDistrict(guess.code); }} sx={{ mt: 0.75, textTransform: "none" }}>Use {guess.name}? {guess.reason}</Button>}
+          {newName && <Box sx={{ mt: 1.5 }}><SubDistrictField district={folder.code} value={subDistrict} disabled={disabled} onChange={(name) => patch({ subDistrict: name ? { district: folder.code, name } : undefined })} /></Box>}
         </Box>
         <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 1 }}>
           <TextField select fullWidth size="small" label="Add Visual Type" value={draft.visualType} disabled={disabled} onChange={(event) => { mark("visualType"); patch({ visualType: event.target.value }); }}>

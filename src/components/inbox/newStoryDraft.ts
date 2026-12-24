@@ -22,6 +22,8 @@ export interface NewStoryDraftState {
   footageOff?: Record<string, boolean>;
   /** A place's folder inside the district it was picked for: another district has other places */
   place?: { district: string; folder: string };
+  /** The sub-district of the reporter being added, with the district it was entered for */
+  subDistrict?: { district: string; name: string };
 }
 
 export type EditedField = "slug" | "story" | "reporter" | "visualType" | "location" | "category" | "priority" | "footagePath";
@@ -121,7 +123,7 @@ export function refill(draft: NewStoryDraftState, was: IntakeItem[], next: Intak
       slug: own("slug", "slug"), story: merged.draft.story, reporterId: own("reporter", "reporterId"), newName: draft.newName,
       visualType: own("visualType", "visualType"), location: own("location", "location"), category: own("category", "category"),
       priority: own("priority", "priority"), footagePath: own("footagePath", "footagePath"), camera: draft.camera, leftOut: draft.leftOut, cameraOff: draft.cameraOff,
-      footageOff: draft.footageOff, place: draft.place,
+      footageOff: draft.footageOff, place: draft.place, subDistrict: draft.subDistrict,
     },
   };
 }
@@ -167,7 +169,7 @@ export function onlyTyped(draft: NewStoryDraftState, edited: ReadonlySet<EditedF
     slug: keep("slug", "slug"), story: keep("story", "story"), reporterId: keep("reporter", "reporterId"), newName: draft.newName,
     visualType: keep("visualType", "visualType"), location: keep("location", "location"), category: keep("category", "category"),
     priority: keep("priority", "priority"), footagePath: keep("footagePath", "footagePath"), camera: draft.camera,
-    leftOut: draft.leftOut, cameraOff: draft.cameraOff, footageOff: draft.footageOff, place: draft.place,
+    leftOut: draft.leftOut, cameraOff: draft.cameraOff, footageOff: draft.footageOff, place: draft.place, subDistrict: draft.subDistrict,
   };
 }
 

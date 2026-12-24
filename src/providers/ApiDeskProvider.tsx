@@ -23,7 +23,7 @@ const META_RETRIES = 4; // /desk/meta asked again after 5, 10, 20 and 40 s when 
 const META_RETRY_MS = 5000;
 type SaveResult = "ok" | "stale" | "error";
 const NO_ITEMS: IntakeItem[] = [];
-const reporterOption = (r: Reporter): ReporterOption => ({ id: r.id, name: r.name, cityCode: r.districtCode, slugCode: r.slugCode, contacts: [...r.phones, ...r.emails].map(contactKey) });
+const reporterOption = (r: Reporter): ReporterOption => ({ id: r.id, name: r.name, cityCode: r.districtCode, subDistrict: r.subDistrict, slugCode: r.slugCode, contacts: [...r.phones, ...r.emails].map(contactKey) });
 const RELOAD_DEBOUNCE_MS = 400;
 const RELOAD_MAX_WAIT_MS = 2000;
 /** Changed stories read on their own per turn; more than this and one list reload is cheaper */
@@ -512,7 +512,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       deskView ? api<{ districts: ApiDistrict[] }>("/desk/districts") : Promise.reject(),
     ]);
     if (dist.status === "fulfilled" && Array.isArray(dist.value?.districts)) setDistricts(dist.value.districts.map(toDistrict).filter((d): d is District => d !== null));
-    if (rep.status === "fulfilled") setReporters(rep.value.reporters.map((r) => ({ id: r.id, name: r.name, cityCode: r.district_code || r.city_code, slugCode: r.slug_code })));
+    if (rep.status === "fulfilled") setReporters(rep.value.reporters.map((r) => ({ id: r.id, name: r.name, cityCode: r.district_code || r.city_code, subDistrict: r.sub_district ?? "", slugCode: r.slug_code })));
     if (fetched.status === "fulfilled") setRuns(fetched.value.runs.map((r) => ({ ...r, id: String(r.id) })));
     if (people.status === "fulfilled") setUsers(people.value.users.filter((u) => isRole(u.role)).map((u) => ({ id: u.id, name: u.name, username: u.username, role: u.role as Role })));
   }, [reportersAllowed, deskView, usersAllowed]);
@@ -1323,7 +1323,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
   }, []);
 
   /** Inline + Add Name: save a real reporter, then let the form use its returned ID. */
-  const ensureReporter = useCallback(async (name: string, districtCode: string): Promise<ReporterOption> => {
+  const ensureReporter = useCallback(async (name: string, districtCode: string, subDistrict: string): Promise<ReporterOption> => {
     const clean = name.trim();
     if (!clean) throw new Error("Enter a reporter name.");
     const slugCode = reporterCode(clean, reporters);
@@ -1332,7 +1332,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       return option;
     };
     try {
-      const saved = await addReporter({ name: clean, slugCode, districtCode, emails: [], phones: [], active: true }, null);
+      const saved = await addReporter({ name: clean, slugCode, districtCode, subDistrict, emails: [], phones: [], active: true }, null);
       return remember(reporterOption(saved));
     } catch (err) {
       // If the response was lost, the reporter may already exist. Reload before allowing another attempt.
@@ -1350,10 +1350,10 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     }
   }, [reporters, fail]);
 
-  const saveSender = useCallback(async ({ itemId, reporterId, name, districtCode }: SaveSenderInput): Promise<string | null> => {
+  const saveSender = useCallback(async ({ itemId, reporterId, name, districtCode, subDistrict }: SaveSenderInput): Promise<string | null> => {
     let saved: { reporter: ApiReporter; stories: number };
     try {
-      saved = await api("/desk/reporters/sender", { method: "POST", body: { item_id: itemId, district_code: districtCode || null, ...(reporterId ? { reporter_id: reporterId } : { name: name.trim(), slug_code: reporterCode(name, reporters) }) } });
+      saved = await api("/desk/reporters/sender", { method: "POST", body: { item_id: itemId, district_code: districtCode || null, sub_district: subDistrict.trim() || null, ...(reporterId ? { reporter_id: reporterId } : { name: name.trim(), slug_code: reporterCode(name, reporters) }) } });
     } catch (err) {
       return isForbidden(err) ? ACCESS_CHANGED : err instanceof Error ? err.message : "Could not save. Try again.";
     }

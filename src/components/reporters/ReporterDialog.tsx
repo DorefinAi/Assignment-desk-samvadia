@@ -5,11 +5,12 @@ import React, { useState } from "react";
 import { Autocomplete, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Switch, TextField, Typography } from "@mui/material";
 import { District } from "@/types/desk";
 import { Reporter, ReporterInput } from "@/lib/apiReporters";
+import SubDistrictField from "./SubDistrictField";
 import { MONO } from "@/components/common/shared";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE = /^\+?\d{10,15}$/;
-const EMPTY: ReporterInput = { name: "", slugCode: "", districtCode: "", emails: [], phones: [], active: true };
+const EMPTY: ReporterInput = { name: "", slugCode: "", districtCode: "", subDistrict: "", emails: [], phones: [], active: true };
 
 interface ReporterDialogProps {
   /** null adds a new reporter */
@@ -65,7 +66,7 @@ export default function ReporterDialog({ reporter, districts, onSave, onClose }:
             slotProps={{ htmlInput: { style: { fontFamily: MONO }, spellCheck: false, maxLength: 16 } }}
           />
           {districts.length > 0 ? (
-            <TextField select size="small" label="District" value={form.districtCode} onChange={(e) => set({ districtCode: e.target.value })} helperText=" ">
+            <TextField select size="small" label="District" value={form.districtCode} onChange={(e) => set({ districtCode: e.target.value, subDistrict: "" })} helperText="Decides the folder and the slug">
               <MenuItem value="">
                 <em>None</em>
               </MenuItem>
@@ -80,11 +81,14 @@ export default function ReporterDialog({ reporter, districts, onSave, onClose }:
               size="small"
               label="District code"
               value={form.districtCode}
-              onChange={(e) => set({ districtCode: e.target.value.toUpperCase().replace(/[^A-Z]/g, "") })}
+              onChange={(e) => set({ districtCode: e.target.value.toUpperCase().replace(/[^A-Z]/g, ""), subDistrict: "" })}
               helperText="e.g. AJM"
               slotProps={{ htmlInput: { style: { fontFamily: MONO }, maxLength: 5 } }}
             />
           )}
+          <Box sx={{ gridColumn: { sm: "1 / -1" } }}>
+            <SubDistrictField district={form.districtCode} value={form.subDistrict} onChange={(subDistrict) => set({ subDistrict })} disabled={saving} />
+          </Box>
           <Autocomplete
             multiple
             freeSolo

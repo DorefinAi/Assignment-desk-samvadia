@@ -49,7 +49,7 @@ export default function ReportersPage() {
   const rows =
     load.state === "ready"
       ? load.reporters
-          .filter((r) => !q || [r.name, r.slugCode, r.districtCode, ...r.phones, ...r.emails].some((t) => t.toLowerCase().includes(q)))
+          .filter((r) => !q || [r.name, r.slugCode, r.districtCode, r.subDistrict, ...r.phones, ...r.emails].some((t) => t.toLowerCase().includes(q)))
           .sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name))
       : [];
 
@@ -127,6 +127,7 @@ export default function ReportersPage() {
                       <Box component="td" sx={{ fontFamily: MONO, fontWeight: 600 }}>{r.slugCode}</Box>
                       <Box component="td" sx={{ whiteSpace: "nowrap" }}>
                         {district ? `${district.name} (${district.code})` : r.districtCode || <Box component="span" sx={{ color: "text.secondary" }}>None</Box>}
+                        {r.subDistrict && <Box sx={{ color: "text.secondary", whiteSpace: "normal", overflowWrap: "anywhere" }}>{r.subDistrict}</Box>}
                       </Box>
                       <Box component="td" sx={{ wordBreak: "break-all" }}>
                         {r.emails.length ? r.emails.map((e) => <Box key={e}>{e}</Box>) : <Box component="span" sx={{ color: "text.secondary" }}>None</Box>}

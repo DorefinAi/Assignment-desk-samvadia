@@ -1,4 +1,4 @@
-import { StoryDraft } from "@/types/desk";
+import { District, StoryDraft } from "@/types/desk";
 import { ReporterOption } from "@/providers/deskContext";
 
 /** The backend's story types (models.STORY_TYPES). */
@@ -57,4 +57,12 @@ export function reporterCode(name: string, reporters: Pick<ReporterOption, "slug
 export function storyEntryProblem(visualType: string): string | null {
   if (visualType && !VISUAL_TYPES.some((t) => t.value === visualType)) return "Choose a listed visual type.";
   return null;
+}
+
+/** Sub-districts to suggest for a district: its places with a folder, and those its reporters already have */
+export function subDistrictsOf(district: string, districts: Pick<District, "code" | "places">[], reporters: Pick<ReporterOption, "cityCode" | "subDistrict">[]): string[] {
+  if (!district) return [];
+  const names = [...(districts.find((d) => d.code === district)?.places ?? []).map((p) => p.name), ...reporters.filter((r) => r.cityCode === district).map((r) => r.subDistrict ?? "")];
+  const seen = new Map(names.map((name) => name.trim()).filter(Boolean).reverse().map((name) => [name.toLocaleLowerCase(), name]));
+  return [...seen.values()].sort((a, b) => a.localeCompare(b));
 }

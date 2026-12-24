@@ -216,3 +216,11 @@ test("a footage file taken off here stays out, one put back comes in, and anothe
   assert.equal(isFootageOff({}, footage, "old.mp4"), true);
   assert.equal(footageToLeaveOut(draft, { path: null }), null);
 });
+
+test("the new reporter's sub-district stays when the messages change or leave", () => {
+  const typed = { ...EMPTY_NEW_STORY, newName: "Naya", subDistrict: { district: "JJN", name: "Khetri" } };
+  const [a, b] = [story("a", A), story("b", B)];
+  assert.deepEqual(refill(typed, [a, b], [a], none).draft.subDistrict, typed.subDistrict);
+  assert.deepEqual(refill(typed, [a], [], none).draft.subDistrict, typed.subDistrict);
+  assert.deepEqual(onlyTyped(typed, none).subDistrict, typed.subDistrict);
+});

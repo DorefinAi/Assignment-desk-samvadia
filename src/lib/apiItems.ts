@@ -12,6 +12,7 @@ export interface ApiReporter {
   district: string | null;
   /** Build 1 (contract section 3); an older backend has city_code and one email instead */
   district_code?: string | null;
+  sub_district?: string | null;
   emails?: string[] | null;
   email?: string | null;
   phone?: string | null;

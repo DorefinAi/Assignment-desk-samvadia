@@ -24,6 +24,7 @@ export interface SaveSenderInput {
   reporterId: string | null;
   name: string;
   districtCode: string;
+  subDistrict: string;
 }
 
 /** A number or address in one form, to compare a sender with the saved reporters */
@@ -33,6 +34,7 @@ export interface ReporterOption {
   id: string;
   name: string;
   cityCode: string;
+  subDistrict?: string;
   slugCode: string;
   /** Their saved numbers (digits) and addresses (lower case) */
   contacts?: string[];
@@ -74,7 +76,7 @@ export interface DeskContextValue {
   /** Save on top of exactly that version: a story changed since is refused, never overwritten. Throws with the reason. */
   saveStory: (id: string, version: number, patch: Partial<StoryDraft>, extra?: { reporterId?: string; visualType?: string | null }) => Promise<StoryCopy>;
   /** Create and select a real reporter from an inline name. Throws when Samvadia did not save it. */
-  ensureReporter: (name: string, districtCode: string) => Promise<ReporterOption>;
+  ensureReporter: (name: string, districtCode: string, subDistrict: string) => Promise<ReporterOption>;
   /** Save who a message is from: a reporter from the list, or a new one. Resolves to an error to show, or null when done. */
   saveSender: (input: SaveSenderInput) => Promise<string | null>;
   /** The files that stay out of a story (all of them; the others go with it). Resolves to an error, or null when done. */

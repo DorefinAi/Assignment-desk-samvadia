@@ -12,6 +12,8 @@ interface Props {
   value: string;
   onReporter: (id: string) => void;
   onName?: (name: string) => void;
+  /** The new name was given up (not only emptied to type it again) */
+  onCancelName?: () => void;
   /** The reporter being added, as the form has it (also after a reload) */
   newName?: string;
   disabled?: boolean;
@@ -21,7 +23,7 @@ interface Props {
 }
 
 /** A new name stays local until Create or Confirm; the form then saves it as a real reporter. */
-export default function ReporterPicker({ reporters, value, onReporter, onName, newName = "", disabled, required, error, inputRef }: Props) {
+export default function ReporterPicker({ reporters, value, onReporter, onName, onCancelName, newName = "", disabled, required, error, inputRef }: Props) {
   // A form that can save a new reporter passes onName (owner, 22 Dec 2026); elsewhere pick from the list only
   const canAdd = !!onName;
   const [adding, setAdding] = useState(false);
@@ -39,7 +41,7 @@ export default function ReporterPicker({ reporters, value, onReporter, onName, n
     onName?.("");
     onReporter(id);
   };
-  const cancel = () => { setAdding(false); setName(""); setTried(false); onName?.(before); };
+  const cancel = () => { setAdding(false); setName(""); setTried(false); onName?.(before); if (!before) onCancelName?.(); };
   return (
     <Box>
       {adding ? (

@@ -7,6 +7,7 @@ import { Autocomplete, Box, Button, CircularProgress, Dialog, DialogActions, Dia
 import { useDesk } from "@/providers/DeskProvider";
 import { IntakeItem } from "@/types/desk";
 import ReporterPicker from "./ReporterPicker";
+import SubDistrictField from "@/components/reporters/SubDistrictField";
 
 interface SaveReporterDialogProps {
   /** A message of theirs */
@@ -21,6 +22,7 @@ export default function SaveReporterDialog({ item, onClose }: SaveReporterDialog
   const [reporterId, setReporterId] = useState("");
   const [name, setName] = useState(shown === contact || shown === "Unknown sender" ? "" : shown);
   const [district, setDistrict] = useState(item.district?.code ?? "");
+  const [subDistrict, setSubDistrict] = useState("");
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -37,7 +39,7 @@ export default function SaveReporterDialog({ item, onClose }: SaveReporterDialog
     if (busy || nameProblem || reporterProblem || districtProblem) return;
     setBusy(true);
     setError(null);
-    const problem = await saveSender({ itemId: item.id, reporterId: listed ? reporterId : null, name, districtCode: needsDistrict ? district : "" });
+    const problem = await saveSender({ itemId: item.id, reporterId: listed ? reporterId : null, name, districtCode: needsDistrict ? district : "", subDistrict: needsDistrict ? subDistrict : "" });
     setBusy(false);
     if (problem) setError(problem); else onClose();
   };
@@ -58,9 +60,10 @@ export default function SaveReporterDialog({ item, onClose }: SaveReporterDialog
             <TextField autoFocus fullWidth size="small" label="Name" required value={name} disabled={busy} onChange={(e) => setName(e.target.value)} error={tried && !!nameProblem} helperText={tried ? nameProblem : undefined} slotProps={{ htmlInput: { maxLength: 120 } }} />
           )}
           {needsDistrict && (
-            <Autocomplete size="small" options={districts} value={districts.find((d) => d.code === district) ?? null} disabled={busy} getOptionLabel={(d) => d.name} getOptionKey={(d) => d.code} isOptionEqualToValue={(a, b) => a.code === b.code} onChange={(_, d) => setDistrict(d?.code ?? "")}
+            <Autocomplete size="small" options={districts} value={districts.find((d) => d.code === district) ?? null} disabled={busy} getOptionLabel={(d) => d.name} getOptionKey={(d) => d.code} isOptionEqualToValue={(a, b) => a.code === b.code} onChange={(_, d) => { setDistrict(d?.code ?? ""); setSubDistrict(""); }}
               renderInput={(params) => <TextField {...params} label="District" required error={tried && !!districtProblem} helperText={tried ? districtProblem : undefined} />} />
           )}
+          {needsDistrict && <SubDistrictField district={district} value={subDistrict} onChange={setSubDistrict} disabled={busy} />}
           {error && <Typography role="alert" sx={{ fontSize: "0.8125rem", color: "error.main" }}>{error}</Typography>}
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2 }}>

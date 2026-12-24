@@ -60,10 +60,10 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
   const [filters, setFilterState] = useState<InboxFilters>(() => ({ ...DEFAULT_FILTERS, range: "today" }));
   const [reporters, setReporters] = useState<ReporterOption[]>([]);
   const setFilters = useCallback((patch: Partial<InboxFilters>) => setFilterState((f) => ({ ...f, ...patch })), []);
-  const ensureReporter = useCallback(async (name: string, districtCode: string): Promise<ReporterOption> => {
+  const ensureReporter = useCallback(async (name: string, districtCode: string, subDistrict: string): Promise<ReporterOption> => {
     const clean = name.trim();
     if (!clean) throw new Error("Enter a reporter name.");
-    const option = { id: uid("reporter"), name: clean, cityCode: districtCode, slugCode: reporterCode(clean, reporters) };
+    const option = { id: uid("reporter"), name: clean, cityCode: districtCode, subDistrict, slugCode: reporterCode(clean, reporters) };
     setReporters((list) => [...list.filter((r) => r.id !== option.id), option]);
     return option;
   }, [reporters]);
