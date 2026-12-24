@@ -30,7 +30,9 @@ const RELOAD_MAX_WAIT_MS = 2000;
 const SINGLE_READS = 6;
 /** The whole list again although the live stream is up: only a safety net. Without the stream, every POLL_MS. */
 const POLL_MS = 30000;
-const POLL_LIVE_MS = 60 * 1000;
+const POLL_LIVE_MS = 3 * 60 * 1000;
+/** The live stream starts this much earlier, so what happened while the list was being read is not missed */
+const STREAM_RECENT_S = 20;
 /** One turn of live reads is given up after this; the poll then reads the list */
 const TURN_MAX_MS = 45 * 1000;
 /** A read / unread the backend never answered stops overriding the server's count after this */
@@ -221,6 +223,10 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
   const lastGot = useRef(new Set<string>());
   /** Stories this desk merged away: gone from the list on purpose, never carried */
   const absorbed = useRef(new Set<string>());
+  /** New stories read one by one, and when: a list answer asked for before that does not have them yet */
+  const arrived = useRef(new Map<string, number>());
+  /** The last list read failed: asked again soon, also while the live stream is up */
+  const listFailed = useRef(false);
 
   /** Read up to CARRY_BATCH carried stories again in the background and apply what the server says. Never blocks or
    *  replaces a list load (review R1). */
@@ -383,6 +389,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     // The newest page only (the backend sends at most 200): it is on screen as soon as it arrives. Older pages follow
     // through loadHistory, which a reload does not restart.
     const query = itemsQuery(current, detailAllowed);
+    const askedAt = Date.now();
     // Cancel a history pass from other filters or the previous IST day before its next answer lands.
     if (history.current.key !== query) {
       history.current = { key: query, filters: current, running: false, firstDone: false, doneAt: 0, failedAt: 0 };
@@ -393,10 +400,14 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     try {
       res = await api<ApiItemList>(`/desk/items?${query}`);
     } catch (err) {
-      if (seq === loadSeq.current && !isForbidden(err)) setListError("Could not reach Samvadia. The list will try again by itself.");
+      if (seq === loadSeq.current && !isForbidden(err)) {
+        listFailed.current = true;
+        setListError("Could not reach Samvadia. The list will try again by itself.");
+      }
       throw err;
     }
     if (seq !== loadSeq.current) return;
+    listFailed.current = false;
     setListError(null);
     const head = res.items;
     // A full page means older stories exist: those already on screen stay through this reload
@@ -423,6 +434,14 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     // its merge target instead.
     // The checks run in small batches in the background (review R1): a story not checked yet simply stays.
     const got = new Set(rows.map((r) => r.id));
+    for (const [id, at] of arrived.current) {
+      const row = rawRef.current[id];
+      if (at < askedAt || got.has(id) || !row) { arrived.current.delete(id); continue; }
+      // It came while this answer was on its way
+      if (absorbed.current.has(id) || !matchesFilters({ receivedAt: row.received_at, listAt: listTime(row), kind: row.kind ?? undefined, district: toDistrict(row.district) }, current)) continue;
+      rows.push(row);
+      got.add(id);
+    }
     lastGot.current = got;
     got.forEach((id) => carryChecked.current.delete(id));
     // Older than the newest page and already on screen for these same filters: history's, not this reload's, to judge
@@ -513,8 +532,20 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     let wholeList = false;
     let stopped = false;
     const moved = new Set<string>();
+    // The count of each kind, asked for when a story this desk does not hold changed: whether it was counted already is
+    // only known to the server
+    const readCounts = async () => {
+      const current = filtersRef.current;
+      const seq = loadSeq.current;
+      const query = new URLSearchParams(itemsQuery(current, false));
+      query.set("limit", "1");
+      const counts = toKindCounts((await api<ApiItemList>(`/desk/items?${query}`)).kind_counts);
+      // The filters changed, or the list itself was read meanwhile: that answer rules
+      if (!stopped && counts && filtersRef.current === current && loadSeq.current === seq) setKindCounts(counts);
+    };
     const turn = async () => {
       firstAt = 0;
+      let recount = false;
       const ids = [...moved];
       moved.clear();
       if (wholeList || !detailAllowed || ids.length > SINGLE_READS) {
@@ -530,13 +561,24 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       await Promise.all(ids.map(async (id) => {
         try {
           const { item } = await api<{ item: ApiItem }>(`/desk/items/${id}`);
-          if (!stopped && rawRef.current[id]) merge(item);
+          if (stopped) return;
+          if (rawRef.current[id]) { merge(item); return; }
+          // New to this desk: added when it belongs to the list on screen (as GET /desk/items decides), else left alone
+          const now = filtersRef.current;
+          if (item.intake_state === "collecting" || isMergedRow(item) || absorbed.current.has(id)) return;
+          const row = { receivedAt: item.received_at, listAt: listTime(item), kind: item.kind ?? undefined, district: toDistrict(item.district) };
+          if (!matchesFilters({ ...row, kind: undefined, district: undefined }, now)) return;
+          recount = true;
+          if (!matchesFilters(row, now)) return;
+          arrived.current.set(id, Date.now());
+          merge(item);
         } catch (err) {
           if (stopped) return;
           if (err instanceof ApiError && err.status === 404) drop(id);
           else if (!isForbidden(err)) wholeList = true; // no answer: the next turn or the poll reads the list
         }
       }));
+      if (recount && !stopped) await readCounts().catch(() => undefined); // the next one, or the poll, puts them right
     };
     // One turn at a time: two reads of one story never land in the wrong order
     let busy = false;
@@ -572,10 +614,17 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       soon();
     };
     // The live stream needs desk.view and a page; without them only the poll below runs (and skips what it may not read)
-    const events = deskView ? new EventSource(`${API_URL}/events?app=desk`, { withCredentials: true }) : null;
+    const events = deskView ? new EventSource(`${API_URL}/events?app=desk&recent=${STREAM_RECENT_S}`, { withCredentials: true }) : null;
     EVENT_TYPES.forEach((type) => events?.addEventListener(type, onEvent));
-    // Connected, for the first time or again: whatever happened before that is only in the list
-    events?.addEventListener("open", () => { wholeList = true; soon(); });
+    // Connected at once: the stream itself brings what happened while the list was being read. Late, or again after a
+    // break: whatever happened before that is only in the list
+    const started = Date.now();
+    let connected = false;
+    events?.addEventListener("open", () => {
+      const inTime = !connected && Date.now() - started < (STREAM_RECENT_S - 5) * 1000;
+      connected = true;
+      if (!inTime) { wholeList = true; soon(); }
+    });
     // Nobody is looking at a hidden tab: it stops asking for the whole list, and asks at once when it is opened again
     const shown = () => {
       if (!document.hidden && Date.now() - lastFull >= POLL_MS) { wholeList = true; soon(); }
@@ -583,7 +632,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     document.addEventListener("visibilitychange", shown);
     const poll = setInterval(() => {
       if (document.hidden) return;
-      const every = events?.readyState === EventSource.OPEN && !wholeList ? POLL_LIVE_MS : POLL_MS;
+      const every = events?.readyState === EventSource.OPEN && !wholeList && !listFailed.current ? POLL_LIVE_MS : POLL_MS;
       if (Date.now() - lastFull >= every - 1000) { wholeList = true; soon(); }
     }, POLL_MS);
     return () => {
