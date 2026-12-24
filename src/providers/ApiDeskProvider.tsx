@@ -7,9 +7,9 @@
 //   access:    each read is asked for only when this person's pages and permissions allow it, so a /reporters- or
 //              /access-only login never gets refusals for the story list
 import React, { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ApproveOutcome, CameraList, CameraLook, CameraQuery, CreateStoryResult, DEFAULT_FILTERS, NewStoryInput, District, DistrictChoice, DistrictFlags, FeedEntry, FetchRun, Footage, FootageSearch, FootageSearchQuery, FtpFolder, FtpListing, InboxFilters, IntakeItem, KindCounts, MergeOutcome, needsDecision, StoryDraft, TagChoices, TagEdit, TagName, TagSaveResult, EventChoice } from "@/types/desk";
+import { ApproveOptions, ApproveOutcome, CameraList, CameraLook, CameraQuery, CreateStoryResult, DEFAULT_FILTERS, NewStoryInput, District, DistrictChoice, DistrictFlags, FeedEntry, FetchRun, Footage, FootageSearch, FootageSearchQuery, FtpFolder, FtpListing, InboxFilters, IntakeItem, KindCounts, MergeOutcome, needsDecision, StoryDraft, TagChoices, TagEdit, TagName, TagSaveResult, EventChoice } from "@/types/desk";
 import { ACCESS_CHANGED, api, API_URL, ApiError, isForbidden } from "@/lib/api";
-import { ApiFootage, ApiCameraVideo, toCameraVideo, ApiDistrict, ApiItem, ApiItemList, ApiMergeReply, ApiReporter, ApiUnmergeReply, districtNeeded, itemOf, keepDetail, listTime, MERGE_MAX, mergeRefusal, createStoryItem, rejectBody, toDistrict, toDistrictFlags, toFootage, toFootageSearch, toFtpListing, toIntakeItem, toKindCounts } from "@/lib/apiItems";
+import { ApiFootage, ApiCameraVideo, toCameraVideo, ApiDistrict, ApiItem, ApiItemList, ApiMergeReply, ApiReporter, ApiUnmergeReply, checkFirst, districtNeeded, itemOf, keepDetail, listTime, MERGE_MAX, mergeRefusal, createStoryItem, rejectBody, toDistrict, toDistrictFlags, toFootage, toFootageSearch, toFtpListing, toIntakeItem, toKindCounts } from "@/lib/apiItems";
 import { matchesFilters, rangeWindow, toIstIso } from "@/lib/ist";
 import { dayOf } from "@/lib/slug";
 import { Access, can, canLoadStories, isRole, Role } from "@/lib/rbac";
@@ -609,7 +609,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       } catch {
         // An event without a story: read the list
       }
-      if (id && rawRef.current[id]) moved.add(id);
+      if (id && (rawRef.current[id] || detailAllowed)) moved.add(id);
       else wholeList = true;
       soon();
     };
@@ -772,8 +772,12 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
   /** Approve, with the district picked in the dialog when there was one. A 409 district_needed is not a failure: the
    *  card opens the district dialog with the backend's suggestion. */
   const approve = useCallback(
-    (id: string, district?: DistrictChoice): Promise<ApproveOutcome> => queued(id, async () => {
-      const body = !district ? undefined : "noDistrict" in district ? { no_district: true } : { district_code: district.code };
+    (id: string, district?: DistrictChoice, options?: ApproveOptions): Promise<ApproveOutcome> => queued(id, async () => {
+      const body = {
+        ...(!district ? {} : "noDistrict" in district ? { no_district: true } : { district_code: district.code }),
+        ...(options?.place ? { place: options.place } : {}),
+        confirmed: options?.confirmed ?? [],
+      };
       try {
         if (await flush(id) !== "ok") return { status: "failed" };
         const res = await api<{ item: ApiItem }>(`/desk/items/${id}/approve`, { method: "POST", body });
@@ -783,6 +787,8 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       } catch (err) {
         const needed = err instanceof ApiError && err.status === 409 ? districtNeeded(err.detail) : null;
         if (needed) return { status: "district_needed", ...needed };
+        const problems = err instanceof ApiError && err.status === 409 ? checkFirst(err.detail) : null;
+        if (problems) return { status: "check_first", problems };
         fail(err);
         load().catch(() => undefined);
         return { status: "failed" };
@@ -1279,6 +1285,15 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     }
   }, [merge]);
 
+  const leaveOutFootage = useCallback(async (id: string, path: string, names: string[]): Promise<string | null> => {
+    try {
+      merge(itemOf(await api<{ item: ApiItem }>(`/desk/items/${id}/footage/left-out`, { method: "PUT", body: { path, names } })));
+      return null;
+    } catch (err) {
+      return err instanceof Error ? err.message : "Could not save. Try again.";
+    }
+  }, [merge]);
+
   const hasCamera = cameraOn || items.some((i) => i.camera !== undefined);
   const cameraVideosNew = useCallback(async ({ q, day, days, unused, fresh }: CameraQuery): Promise<CameraList> => {
     const params = new URLSearchParams({ q, days: String(days) });
@@ -1334,15 +1349,6 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
   }, [reporters, fail]);
 
   const saveSender = useCallback(async ({ itemId, reporterId, name, districtCode }: SaveSenderInput): Promise<string | null> => {
-  const leaveOutFootage = useCallback(async (id: string, path: string, names: string[]): Promise<string | null> => {
-    try {
-      merge(itemOf(await api<{ item: ApiItem }>(`/desk/items/${id}/footage/left-out`, { method: "PUT", body: { path, names } })));
-      return null;
-    } catch (err) {
-      return err instanceof Error ? err.message : "Could not save. Try again.";
-    }
-  }, [merge]);
-
     let saved: { reporter: ApiReporter; stories: number };
     try {
       saved = await api("/desk/reporters/sender", { method: "POST", body: { item_id: itemId, district_code: districtCode || null, ...(reporterId ? { reporter_id: reporterId } : { name: name.trim(), slug_code: reporterCode(name, reporters) }) } });
@@ -1395,6 +1401,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
           date: dayOf(i.receivedAt),
           attachmentIds: (raw[i.id]?.media ?? []).filter((m) => m.state === "on_ftp").map((m) => m.id),
           createdAt: i.receivedAt,
+          path: raw[i.id]?.ftp_folder ?? undefined,
         })),
     [shownItems, raw]
   );
@@ -1464,6 +1471,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       setCamera,
       hasCamera,
       leaveOut,
+      leaveOutFootage,
       saveSender,
       cameraVideosNew,
       footageOf,
@@ -1475,4 +1483,3 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
 
   return <DeskContext.Provider value={value}>{children}</DeskContext.Provider>;
 }
-      leaveOutFootage,

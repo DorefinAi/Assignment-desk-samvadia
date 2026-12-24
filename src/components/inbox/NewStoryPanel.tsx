@@ -83,7 +83,8 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
   const [dropped, setDropped] = useState<IntakeItem[]>([]);
   const [rows, setRows] = useState<Row[]>([]);
   const [picker, setPicker] = useState(false);
-  const [showAll, setShowAll] = useState(false);
+  /** What Samvadia says to look at before this story goes, and the warnings already read for it */
+  const [ask, setAsk] = useState<{ problems: SendWarning[]; confirmed: string[] } | null>(null);
   const [uploading, setUploading] = useState(false);
   const [viewing, setViewing] = useState<string | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -216,11 +217,11 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
         const id = `footage:${item.id}:${media.id}`;
         if (seen.has(id)) continue;
         seen.add(id);
-        footageFiles += 1;
         const off = (out: boolean) => setDraft((current) => ({ ...current, footageOff: { ...current.footageOff, [media.ftpPath ?? raw.name]: out } }));
         if (footage && isFootageOff({ footageOff }, footage, raw.name)) { takenOff.push({ id, name: raw.name, back: () => off(false) }); continue; }
-        if (kind === "other" || !(media.thumbUrl || media.previewUrl)) {
+        footageFiles += 1;
         offs.set(id, () => off(true));
+        if (kind === "other" || !(media.thumbUrl || media.previewUrl)) {
           unseen.push({ id, name: raw.name, note: kind === "other" ? "" : raw.previewState === "pending" ? "Making the preview…" : missingNote(raw), off: () => off(true) });
           continue;
         }
@@ -316,7 +317,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
 
   const clear = useCallback(() => {
     linkedHere.current = [];
-    setShowAll(false);
+    setAsk(null);
     setDraft(EMPTY_NEW_STORY);
     setDropped([]);
     setRows([]);
@@ -532,9 +533,12 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
   };
   /** From here on it is this one story in Samvadia: every retry goes on with it */
   const hold = (id: string) => { keepMore({ target: id, seen: seen.current, ownFiles: ownFiles.current }); targetId.current = id; setTarget(id); setServerAttached(true); };
+  /** The desk went to another page while this was sending: said there too, or a story not sent would go unnoticed */
+  const tellAway = (why: string) => { if (abort.current.signal.aborted) announce(`The new story did not finish sending. ${why} Open Intake to finish it.`, "warning"); };
   const sent = (id: string, storySlug: string) => { keep(null); announce(`Sent ${storySlug} to Octopus.`); clear(); onCreated(id); };
 
-  const send = async () => {
+  /** confirmed: the warnings the desk has just read and sends anyway */
+  const send = async (confirmed: string[] = []) => {
     if (sendingLock.current || removing) return;
     const problem = sendProblem(draft);
     if (problem) { setError(problem); return; }
@@ -664,11 +668,12 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
       if (footageFolder !== draft.footagePath) {
         // Combining keeps one folder, and it may not be the one shown: the desk sees it before it goes
         setDraft((current) => ({ ...current, footagePath: footageFolder }));
+        tellAway("Check its FTP folder.");
         setCheck(!footageFolder ? "Saved, not sent yet. The FTP footage was from another district and is no longer attached. Pick it again if you need it, then press Send to Octopus." : "Saved, not sent yet. The FTP folder shown now is the one that goes with this story: check it and the slug, then press Send to Octopus.");
         return;
       }
       if (!now.draft.slug) throw new Error("Saved, but it has no slug yet. Press Generate or type one, then press Send to Octopus.");
-      if (now.draft.slug !== shownSlug) { setCheck("Saved, not sent yet. The slug is new: check it, then press Send to Octopus."); return; }
+      if (now.draft.slug !== shownSlug) { tellAway("Its slug is new."); setCheck("Saved, not sent yet. The slug is new: check it, then press Send to Octopus."); return; }
       if (rows.some((row) => row.state !== "done")) {
         hold(id);
         await uploadRows(id);
@@ -701,17 +706,17 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
         const mediaError = await desk.leaveOut(id, staysOut);
         if (mediaError) throw new Error(`The story was saved, but the files taken off here are still on it: ${mediaError}`);
       }
-      // Uploads can take minutes: approve only what the desk has seen
-      const last = (await readStory(id)).item;
-      if (last.stage !== "new" || last.mergedInto) throw new Error("Someone else has already decided this story. Discard this draft.");
-      if (!unchanged(held, last, ownFiles.current)) showChanged(held, last);
-      seen.current = last;
       const footageOut = footageToLeaveOut(draft, held.footage);
       if (footageOut && footageFolder) {
         hold(id);
         const footageError = await desk.leaveOutFootage(id, footageFolder, footageOut);
         if (footageError) throw new Error(`The story was saved, but the footage taken off here is still on it: ${footageError}`);
       }
+      // Uploads can take minutes: approve only what the desk has seen
+      const last = (await readStory(id)).item;
+      if (last.stage !== "new" || last.mergedInto) throw new Error("Someone else has already decided this story. Discard this draft.");
+      if (!unchanged(held, last, ownFiles.current)) showChanged(held, last);
+      seen.current = last;
       ownFiles.current = 0;
       // The folder on screen is the one used. Sent only when Samvadia would choose another: a district sent along counts
       // as picked by hand
@@ -719,17 +724,25 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
       if (!folder.code && last.district) {
         setFilingDistrict(last.district.code);
         setNoDistrict(false);
+        tellAway("Check the folder it is saved in.");
         setCheck(`Saved, not sent yet. It will be saved in the ${last.district.name} folder: check it, then press Send to Octopus.`);
         return;
       }
       hold(id);
       approving.current = id;
       keepMore({ approving: id });
-      const result = await approve(id, choice);
+      const result = await approve(id, choice, { place: place || null, confirmed });
       if (result.status === "district_needed") {
         approving.current = null;
         keepMore({ approving: null });
         throw new Error(`${result.message} Change Save in folder, then press Send to Octopus.`);
+      }
+      if (result.status === "check_first") {
+        approving.current = null;
+        keepMore({ approving: null });
+        tellAway(result.problems.map((p) => p.message).join(" "));
+        setAsk({ problems: result.problems, confirmed: [...confirmed, ...result.problems.map((p) => p.code)] });
+        return;
       }
       if (result.status !== "done") {
         // No answer is not a no: ask what became of it before saying so
@@ -738,8 +751,10 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
       }
       sent(id, now.draft.slug);
     } catch (cause) {
-      if (cause instanceof UploadAborted) return;
-      setError(readable(cause, "The story was not sent. Your draft is unchanged; retry Send to Octopus."));
+      if (cause instanceof UploadAborted) { tellAway("Its files were still uploading."); return; }
+      const why = readable(cause, "The story was not sent. Your draft is unchanged; retry Send to Octopus.");
+      tellAway(why);
+      setError(why);
     } finally {
       sendingLock.current = false;
       setSending(false);
@@ -752,7 +767,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
   const refusal = refused?.wait && restored && !sending ? null : refused;
   // Every district the server has; the short list only for a backend without them
   const listed = districts.length ? districts : LOCATIONS;
-  const places = !draft.location || listed.some((place) => place.code === draft.location) ? listed : [{ code: draft.location, name: draft.location }, ...listed];
+  const locations = !draft.location || listed.some((place) => place.code === draft.location) ? listed : [{ code: draft.location, name: draft.location }, ...listed];
   const removing = rows.some((row) => row.removing);
   const slugProblem = draft.slug ? slugError(draft.slug, draft.location) : null;
   /** The slug the dropped message brought, to put back after Generate or typing */
@@ -768,6 +783,11 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
     reporter: draft.newName.trim() ? "" : known(reporterDistrict),
   });
   const folder = { ...chosenFolder, picked: !!filingDistrict || (edited.has("location") && !!known(draft.location)) };
+  const folderName = folders.find((district) => district.code === folder.code)?.name ?? folder.code;
+  const folderPlaces = districts.find((district) => district.code === folder.code)?.places ?? [];
+  // The place picked for this district; nothing for another one
+  const place = draft.place?.district === folder.code && folderPlaces.some((p) => p.folder === draft.place?.folder) ? draft.place.folder : "";
+  const placeName = folderPlaces.find((p) => p.folder === place)?.name ?? "";
   const districtMissing = !folder.code && (!noDistrict || !!draft.newName.trim()) && (!!draft.reporterId || !!draft.newName.trim());
   const guess = !folder.code && !noDistrict ? source?.districtSuggestion ?? null : null;
   const folderOptions = !folder.code || folders.some((district) => district.code === folder.code) ? folders : [{ code: folder.code, name: folder.code }, ...folders];
@@ -945,6 +965,15 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
             {folderOptions.map((district) => <MenuItem key={district.code} value={district.code}>{district.name}</MenuItem>)}
             {mayHaveNone && !source?.district && !draft.newName.trim() && <MenuItem value="none">No district (Vartamaan_DND)</MenuItem>}
           </TextField>
+          {folderPlaces.length > 0 && (
+            <TextField select fullWidth size="small" label="Place" value={place} disabled={disabled} sx={{ mt: 1.5 }}
+              onChange={(event) => patch({ place: event.target.value ? { district: folder.code, folder: event.target.value } : undefined })}
+              helperText={place ? `The files from the messages go in the ${placeName} folder inside ${folderName}. Footage already on the drive stays where it is.` : `Pick a place if the story is from there. Now it goes in the main ${folderName} folder.`}
+              slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
+              <MenuItem value="">{folderName} (main folder)</MenuItem>
+              {folderPlaces.map((p) => <MenuItem key={p.folder} value={p.folder}>{p.name}</MenuItem>)}
+            </TextField>
+          )}
           {guess && <Button size="small" variant="outlined" disabled={disabled} onClick={() => { pinned.current = false; setFilingDistrict(guess.code); }} sx={{ mt: 0.75, textTransform: "none" }}>Use {guess.name}? {guess.reason}</Button>}
         </Box>
         <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 1 }}>
@@ -953,7 +982,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
             {VISUAL_TYPES.map((type) => <MenuItem key={type.value} value={type.value}>{type.label}</MenuItem>)}
           </TextField>
           <TextField select fullWidth size="small" label="Location" value={draft.location} disabled={disabled} onChange={(event) => { mark("location"); setFilingDistrict(""); patch({ location: event.target.value }); }}>
-            <MenuItem value="">Not set</MenuItem>{places.map((place) => <MenuItem key={place.code} value={place.code}>{place.name}</MenuItem>)}
+            <MenuItem value="">Not set</MenuItem>{locations.map((place) => <MenuItem key={place.code} value={place.code}>{place.name}</MenuItem>)}
           </TextField>
           <TextField select fullWidth size="small" label="Category" value={draft.category} disabled={disabled} onChange={(event) => { mark("category"); patch({ category: event.target.value }); }}>
             <MenuItem value="">Not set</MenuItem>{CATEGORIES.map((category) => <MenuItem key={category} value={category}>{category}</MenuItem>)}
@@ -982,6 +1011,21 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
       {picker && <FootagePickerDialog currentFile={pickedFile} camera={cameraSide} searchKey={slug || "new-story"} ownDistrict={draft.location} current={draft.footagePath} search={searchFootageNew} onClose={() => setPicker(false)} onSave={async (path) => { mark("footagePath"); patch({ footagePath: path }); setPicker(false); return null; }} intro="Choose the drive, then the footage. Nothing on either drive is changed, moved or copied." />}
       {uploading && <UploadDialog onAdd={addFiles} onClose={() => setUploading(false)} />}
       <MediaViewer entries={visuals.entries} index={viewIndex < 0 ? null : viewIndex} onIndex={(n) => setViewing(visuals.entries[n]?.file.id ?? null)} onClose={() => setViewing(null)} />
+      {ask && (
+        <Dialog open onClose={() => setAsk(null)} fullWidth maxWidth="xs" aria-labelledby="check-first-title">
+          <DialogTitle id="check-first-title" sx={{ fontSize: "1rem", fontWeight: 700 }}>Check before sending</DialogTitle>
+          <DialogContent>
+            <Box component="ul" sx={{ m: 0, pl: 2.25, display: "flex", flexDirection: "column", gap: 1 }}>
+              {ask.problems.map((problem) => <Typography component="li" key={problem.code} sx={{ fontSize: "0.875rem", overflowWrap: "anywhere" }}>{problem.message}</Typography>)}
+            </Box>
+            <DialogContentText sx={{ mt: 1.5, fontSize: "0.8125rem" }}>Nothing has been sent yet.</DialogContentText>
+          </DialogContent>
+          <DialogActions>
+            <Button autoFocus variant="contained" onClick={() => setAsk(null)}>Go back</Button>
+            <Button variant="outlined" color="error" onClick={() => { const { confirmed } = ask; setAsk(null); void send(confirmed); }}>Send anyway</Button>
+          </DialogActions>
+        </Dialog>
+      )}
       {confirmDiscard && (
         <Dialog open onClose={() => setConfirmDiscard(false)} fullWidth maxWidth="xs">
           <DialogTitle>Discard this draft?</DialogTitle>

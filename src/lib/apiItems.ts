@@ -2,7 +2,7 @@
 import { isHelperFile } from "./footageFiles";
 import { API_URL } from "./api";
 import { storyEntryProblem } from "./storyEntry";
-import { AiSuggestion, Attachment, AttachmentKind, DELIVERY_STATUSES, DeliveryStatus, DeskEvent, District, DownloadState, Footage, FOOTAGE_STATUSES, FootageFile, FootagePreviewState, FootageSearch, FootageStatus, FtpListing, IntakeItem, ITEM_KINDS, ItemKind, KindCounts, ParsedSlug, Priority, ReviewState, Source, Stage, ThreadMessage, BrainTags, CameraLink, CameraMatch, CameraVideo, TagSource, DistrictFlags, DistrictSuggestion, DistrictSuggestionSource, NewStoryInput } from "@/types/desk";
+import { AiSuggestion, Attachment, AttachmentKind, DELIVERY_STATUSES, DeliveryStatus, DeskEvent, District, DownloadState, Footage, FOOTAGE_STATUSES, FootageFile, FootagePreviewState, FootageSearch, FootageStatus, FtpListing, IntakeItem, ITEM_KINDS, ItemKind, KindCounts, ParsedSlug, SendWarning, Priority, ReviewState, Source, Stage, ThreadMessage, BrainTags, CameraLink, CameraMatch, CameraVideo, TagSource, DistrictFlags, DistrictSuggestion, DistrictSuggestionSource, NewStoryInput } from "@/types/desk";
 
 export interface ApiReporter {
   id: string;
@@ -25,6 +25,7 @@ export interface ApiDistrict {
   name: string;
   name_hi?: string | null;
   ftp_folder?: string | null;
+  places?: { folder: string; name: string }[] | null;
 }
 
 /** A video on the camera ingest drive: linked (how) or listed (match, used_by) */
@@ -49,8 +50,8 @@ export interface ApiFootage {
   wait_until?: string | null;
   /** Previews made so far; missing on an older backend */
   previews?: { done?: number | null; total?: number | null } | null;
-}
   left_out?: string[] | null;
+}
 
 export interface ApiFootageFile {
   name: string;
@@ -253,6 +254,14 @@ export function districtNeeded(detail: unknown): { message: string; suggestion: 
   return { message: typeof d.message === "string" ? d.message : "Pick a district for this story first.", suggestion: toDistrictSuggestion(d.suggestion ?? null) ?? null };
 }
 
+/** The warnings of a 409 check_first refusal, or null when it is something else */
+export function checkFirst(detail: unknown): SendWarning[] | null {
+  if (!detail || typeof detail !== "object" || (detail as { code?: unknown }).code !== "check_first") return null;
+  const problems = (detail as { problems?: unknown }).problems;
+  const found = Array.isArray(problems) ? problems.filter((p): p is SendWarning => typeof p?.code === "string" && typeof p?.message === "string") : [];
+  return found.length ? found : null;
+}
+
 type ApiTagSource = TagSource | string | null;
 export interface ApiBrainTags {
   reporter: { id: string | null; source: ApiTagSource };
@@ -294,7 +303,7 @@ export function toKindCounts(raw: Partial<KindCounts> | null | undefined): KindC
 
 export function toDistrict(d: ApiDistrict | null | undefined): District | null {
   if (!d || typeof d.code !== "string") return null;
-  return { code: d.code, name: d.name || d.code, nameHi: d.name_hi ?? null, ftpFolder: d.ftp_folder ?? null };
+  return { code: d.code, name: d.name || d.code, nameHi: d.name_hi ?? null, ftpFolder: d.ftp_folder ?? null, ...(d.places?.length ? { places: d.places } : {}) };
 }
 
 function toParsed(p: ApiParsed | null | undefined): ParsedSlug | null {
@@ -339,6 +348,7 @@ export function toFootage(f: ApiFootage | null | undefined): Footage | undefined
     checkedAt: f.checked_at ?? null,
     waitUntil: f.wait_until ?? null,
     previews: typeof total === "number" ? { done: Math.min(f.previews?.done ?? 0, total), total } : null,
+    ...(f.left_out?.length ? { leftOut: f.left_out } : {}),
   };
 }
 
@@ -348,7 +358,6 @@ export function toFtpListing(raw: { path: string; entries?: { name: string; dir:
 }
 
 export function toFootageSearch(raw: { total?: number; results?: { name: string; path: string; dir: boolean; size?: number | null; modified?: string | null }[] }): FootageSearch {
-    ...(f.left_out?.length ? { leftOut: f.left_out } : {}),
   const results = (raw.results ?? []).map((e) => ({ name: e.name, path: e.path, dir: !!e.dir, bytes: e.dir ? null : (e.size ?? null), modified: e.modified ?? null }));
   return { total: raw.total ?? results.length, results };
 }

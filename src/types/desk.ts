@@ -239,9 +239,14 @@ export interface DistrictFlags {
 /** What the desk picked at Approve: a district, or "no district" (the files go to Vartamaan_DND) */
 export type DistrictChoice = { code: string } | { noDistrict: true };
 
+/** Something the desk should know before a story goes to Octopus; it can still be sent */
+export interface SendWarning { code: string; message: string }
+/** `place`: a place's folder inside the district's. `confirmed`: the warnings already read, by code */
+export interface ApproveOptions { place?: string | null; confirmed?: string[] }
+
 /** How an approve went: done, refused because the story needs a district first (409 district_needed), or failed
  *  (the desk notice says why) */
-export type ApproveOutcome = { status: "done" } | { status: "district_needed"; message: string; suggestion: DistrictSuggestion | null } | { status: "failed" };
+export type ApproveOutcome = { status: "done" } | { status: "district_needed"; message: string; suggestion: DistrictSuggestion | null } | { status: "check_first"; problems: SendWarning[] } | { status: "failed" };
 
 /** Who set a tag: code (rule), the model (ai), or the desk, which changed or confirmed it (human) */
 export type TagSource = "rule" | "ai" | "human" | null;
@@ -316,6 +321,8 @@ export interface District {
   nameHi?: string | null;
   /** Only from GET /desk/districts */
   ftpFolder?: string | null;
+  /** Places with a folder of their own inside the district's; only from GET /desk/districts */
+  places?: { folder: string; name: string }[];
 }
 
 export type FootageStatus = "not_checked" | "waiting" | "found" | "not_found" | "manual";
@@ -352,6 +359,8 @@ export interface Footage {
   waitUntil: string | null;
   /** Previews made so far; missing on an older backend */
   previews?: { done: number; total: number } | null;
+  /** Names of files the desk took off the story; the files stay on the drive */
+  leftOut?: string[];
 }
 
 /** One row of GET /desk/ftp/browse */
@@ -359,8 +368,6 @@ export interface FtpEntry {
   name: string;
   dir: boolean;
   bytes: number | null;
-  /** Names of files the desk took off the story; the files stay on the drive */
-  leftOut?: string[];
   modified: string | null;
 }
 
@@ -458,6 +465,8 @@ export interface FtpFolder {
   attachmentIds: string[];
   createdAt: string;
   updatedAt?: string;
+  /** Where the files really are on the newsroom drive */
+  path?: string;
 }
 
 export interface FeedEntry {

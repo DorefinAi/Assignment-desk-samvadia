@@ -3,7 +3,7 @@
 // What every desk screen reads and calls. Two providers fill it: the demo one (sample data, the default)
 // and the backend one (NEXT_PUBLIC_API_URL set). Screens never know which one they have.
 import { createContext, useContext } from "react";
-import { ActivityEntry, CameraList, CameraLook, CameraQuery, ApproveOutcome, CreateStoryResult, NewStoryInput, District, DistrictChoice, DistrictFlags, EventChoice, FeedEntry, FetchRun, Footage, FootageSearch, FootageSearchQuery, FtpFolder, FtpListing, InboxFilters, IntakeItem, KindCounts, MergeOutcome, StoryDraft, TagChoices, TagEdit, TagName, TagSaveResult } from "@/types/desk";
+import { ActivityEntry, CameraList, CameraLook, CameraQuery, ApproveOptions, ApproveOutcome, CreateStoryResult, NewStoryInput, District, DistrictChoice, DistrictFlags, EventChoice, FeedEntry, FetchRun, Footage, FootageSearch, FootageSearchQuery, FtpFolder, FtpListing, InboxFilters, IntakeItem, KindCounts, MergeOutcome, StoryDraft, TagChoices, TagEdit, TagName, TagSaveResult } from "@/types/desk";
 import { Access, Role } from "@/lib/rbac";
 import { DeskUser } from "@/data/users";
 
@@ -90,7 +90,7 @@ export interface DeskContextValue {
   cycleAiHeadline: (id: string) => void;
   /** district: what the desk picked in the Approve district dialog. Resolves to "district_needed" when the backend
    *  wants a district first (the card then opens the dialog). */
-  approve: (id: string, district?: DistrictChoice) => Promise<ApproveOutcome>;
+  approve: (id: string, district?: DistrictChoice, options?: ApproveOptions) => Promise<ApproveOutcome>;
   /** Merge whole stories of one sender into one (the earliest is kept; the others' messages and files move to it).
    *  Resolves with the message to show; a refusal (409) reloads what changed and says why. */
   merge: (ids: string[]) => Promise<MergeOutcome>;
