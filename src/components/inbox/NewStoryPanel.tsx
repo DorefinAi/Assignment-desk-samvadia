@@ -10,7 +10,7 @@ import { Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, Di
 import { ArrowLeft, FolderSearch, Plus, Sparkles, Trash2, Undo2, Upload, X } from "lucide-react";
 import { deskUploadHttp } from "@/lib/deskUploadHttp";
 import { cancelUpload, cancelUploadsQuietly, isAllowedFile, refusedFilesMessage, UploadAborted, uploadFile } from "@/lib/uploads";
-import { Attachment, District, Footage, FootageHit, IntakeItem } from "@/types/desk";
+import { Attachment, CameraVideo, District, Footage, FootageHit, IntakeItem } from "@/types/desk";
 import { useDesk } from "@/providers/DeskProvider";
 import { useCan } from "@/hooks/useCan";
 import { CATEGORIES, cleanSlug, LOCATIONS, slugError } from "@/lib/slug";
@@ -31,7 +31,7 @@ import { cameraDetails } from "./cameraMeta";
 import { reviewPatch, reviewTarget, sameStory, selectionProblem } from "./selectionReview";
 import { KeptDraft, keepDraft, keptDraft } from "./draftKeep";
 import { saveFolder } from "./saveFolder";
-import { cameraToLink, EditedField, EMPTY_NEW_STORY, fillFromMessages, NewStoryDraftState, mergedAs, refill, sameSender, sendProblem, SlugParts, slugOutdated, slugText, takeLatest, unchanged, wantedDraft } from "./newStoryDraft";
+import { cameraToLink, cameraToTakeOff, EditedField, EMPTY_NEW_STORY, filesToLeaveOut, fillFromMessages, isLeftOut, NewStoryDraftState, mergedAs, refill, sameSender, sendProblem, SlugParts, slugOutdated, slugText, takeLatest, unchanged, wantedDraft } from "./newStoryDraft";
 
 type UploadState = "pending" | "uploading" | "done" | "failed";
 type Row = { key: string; file: File; state: UploadState; progress: number; message?: string; uploadId: string | null; removing?: boolean };
@@ -83,6 +83,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
   const [dropped, setDropped] = useState<IntakeItem[]>([]);
   const [rows, setRows] = useState<Row[]>([]);
   const [picker, setPicker] = useState(false);
+  const [showAll, setShowAll] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [viewing, setViewing] = useState<string | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -176,12 +177,15 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
   }, [footagePath, brought, footageOf, look]);
   const picked = footagePath && !brought && pickedFootage?.path === footagePath ? pickedFootage : null;
   const cameraPicks = draft.camera ?? [];
-  const cameraShown = [...dropped.flatMap((item) => item.camera ?? []), ...cameraPicks].filter((v, i, all) => all.findIndex((x) => x.path === v.path) === i);
+  const cameraShown = [...dropped.flatMap((item) => item.camera ?? []).filter((v) => !draft.cameraOff?.includes(v.path)), ...cameraPicks].filter((v, i, all) => all.findIndex((x) => x.path === v.path) === i);
 
+  const leftOut = draft.leftOut;
+  const ownFolder = edited.has("footagePath");
   const visuals = useMemo(() => {
     const seen = new Set<string>();
     let footageFiles = 0;
     const entries: ViewerEntry[] = [];
+    const takenOff: Attachment[] = []; // with their message, not in the story
     const others: Attachment[] = []; // PDFs, audio, and files with no picture: listed by name, sent like the rest
     const unseen: { id: string; name: string; note: string }[] = []; // footage with no picture (yet): by name
     let files = 0;
@@ -191,11 +195,13 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
       for (const file of item.attachments) {
         if (seen.has(file.id)) continue;
         seen.add(file.id);
+        if (isLeftOut({ leftOut }, file)) { takenOff.push(file); continue; }
         files += 1;
-        if (isTile(file)) entries.push({ file, senderName: item.sender.name, receivedAt: item.receivedAt });
-        else others.push(file);
+        if (isTile(file)) entries.push({ file: { ...file, leftOut: false }, senderName: item.sender.name, receivedAt: item.receivedAt });
+        else others.push({ ...file, leftOut: false });
       }
-      const footage = item.footage;
+      // The desk's own folder choice, or none: the files of the folder it took off are not in the story
+      const footage = ownFolder && item.footage?.path !== footagePath ? null : item.footage;
       for (const raw of footage?.files ?? []) {
         const kind = kindOf(raw);
         const media = asAttachment(raw, kind, footage?.path ?? null);
@@ -216,19 +222,28 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
         });
       }
     }
-    return { entries, others, unseen, files, footageFiles };
-  }, [dropped, picked]);
+    return { entries, others, unseen, files, footageFiles, takenOff };
+  }, [dropped, picked, leftOut, ownFolder, footagePath]);
+  const takeOff = (file: Attachment, off: boolean) => patch({ leftOut: { ...draft.leftOut, [file.id]: off } });
+  const clearFolder = () => { mark("footagePath"); patch({ footagePath: null }); };
   const chosenFiles = (picked?.footage ?? dropped.find((item) => item.footage?.path === footagePath)?.footage)?.files ?? [];
   const pickedFile = footagePath && chosenFiles.length === 1 ? chosenFiles[0].name : null;
   const footageCount = visuals.footageFiles + cameraShown.length;
   const plain = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
   const hasCamera = desk.hasCamera;
+  /** One that came with a message is noted as taken off: Send takes it off the story. Picked again, it is linked again
+   *  if an earlier try had already taken it off (cameraToLink skips the ones still there). */
+  const setCameraVideo = (video: CameraVideo, on: boolean) => {
+    const came = dropped.some((item) => item.camera?.some((link) => link.path === video.path));
+    const off = (draft.cameraOff ?? []).filter((path) => path !== video.path);
+    const picks = cameraPicks.filter((x) => x.path !== video.path);
+    patch({ camera: on ? [...picks, video] : picks, cameraOff: came && !on ? [...off, video.path] : off });
+  };
   const cameraSide: CameraSide | undefined = hasCamera ? {
     search: desk.cameraVideosNew,
     linked: new Set(cameraShown.map((v) => v.path)),
     onChange: async (video, on) => {
-      if (!on && !cameraPicks.some((x) => x.path === video.path)) return "This video came with the message. Take it off on the message itself.";
-      patch({ camera: on ? [...cameraPicks, video] : cameraPicks.filter((x) => x.path !== video.path) });
+      setCameraVideo(video, on);
       return null;
     },
     first: !footagePath && (cameraShown.length > 0 || dropped.some((item) => item.cameraNote)),
@@ -237,7 +252,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
   // The open visual left the draft: close the viewer
   if (viewing !== null && viewIndex < 0) setViewing(null);
   const SHOWN = 9;
-  const shownTiles = visuals.entries.slice(0, SHOWN);
+  const shownTiles = showAll ? visuals.entries : visuals.entries.slice(0, SHOWN);
   const moreTiles = visuals.entries.length - shownTiles.length;
 
   // A slug enables read-only FTP suggestions. No folder is chosen automatically and no FTP file changes.
@@ -293,6 +308,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
 
   const clear = useCallback(() => {
     linkedHere.current = [];
+    setShowAll(false);
     setDraft(EMPTY_NEW_STORY);
     setDropped([]);
     setRows([]);
@@ -582,7 +598,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
         const leftOut = Object.keys(reviewPatch(read.draft, wantedDraft(read.draft, draft))).length > 0 || rows.some((row) => row.state !== "done")
           || reporterId !== (read.reporterId ?? "") || draft.visualType !== (read.visualType ?? "")
           || ((edited.has("footagePath") || !!draft.footagePath) && draft.footagePath !== (read.footage?.path ?? null))
-          || cameraToLink(draft, read).length > 0;
+          || cameraToLink(draft, read).length > 0 || cameraToTakeOff(draft, read).length > 0 || filesToLeaveOut(draft, read) !== null;
         if (leftOut) throw new Error("This story has already gone to Octopus. What you changed or added after that is not in it. Do not send it again; discard this draft.");
         sent(id, read.draft.slug);
         return;
@@ -665,6 +681,17 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
         keepMore({ linkedHere: linkedHere.current });
         const cameraError = await desk.setCamera(id, video.path, true);
         if (cameraError) throw new Error(`The story was saved, but the drive 19 video ${video.name} was not added: ${cameraError}`);
+      }
+      const cameToo = cameraToTakeOff(draft, now);
+      const staysOut = filesToLeaveOut(draft, now);
+      if (cameToo.length || staysOut) hold(id);
+      for (const path of cameToo) {
+        const cameraError = await desk.setCamera(id, path, false);
+        if (cameraError) throw new Error(`The story was saved, but a drive 19 video was not taken off: ${cameraError}`);
+      }
+      if (staysOut) {
+        const mediaError = await desk.leaveOut(id, staysOut);
+        if (mediaError) throw new Error(`The story was saved, but the files taken off here are still on it: ${mediaError}`);
       }
       // Uploads can take minutes: approve only what the desk has seen
       const last = (await readStory(id)).item;
@@ -825,7 +852,12 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
             {shownTiles.length > 0 && (
               <Box component="ul" aria-label="Dropped visuals" sx={{ listStyle: "none", m: 0, p: 0, mb: 1, display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(96px, 1fr))", gap: "6px" }}>
                 {shownTiles.map((entry, i) => (
-                  <Box component="li" key={entry.file.id} sx={{ minWidth: 0 }}>
+                  <Box component="li" key={entry.file.id} sx={{ position: "relative", minWidth: 0 }}>
+                    {(() => {
+                      const own = !entry.file.id.startsWith("footage:");
+                      const last = i === shownTiles.length - 1 && moreTiles > 0;
+                      return own && !last && !entry.file.ftpPath && <IconButton size="small" disabled={disabled} aria-label={`Take ${entry.file.fileName} off this story`} title="Take off this story" onClick={() => takeOff(entry.file, true)} sx={{ position: "absolute", top: 4, right: 4, zIndex: 2, p: 0.5, color: "#fff", backgroundColor: "rgba(0, 0, 0, 0.65)", "&:hover": { backgroundColor: "rgba(0, 0, 0, 0.85)" }, "&.Mui-focusVisible": { outline: "2px solid", outlineColor: "primary.main" } }}><X size={14} /></IconButton>;
+                    })()}
                     <MediaTile file={entry.file} aspect="4 / 3" more={i === shownTiles.length - 1 ? moreTiles : 0} onOpen={() => setViewing(entry.file.id)} />
                     <Typography aria-hidden sx={{ mt: 0.25, px: 0.25, overflowWrap: "anywhere", fontSize: "0.6875rem", lineHeight: 1.4, color: "text.secondary" }}>{entry.file.fileName}</Typography>
                   </Box>
@@ -841,12 +873,28 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
                       <Typography sx={{ fontSize: "0.75rem", fontWeight: 600, overflowWrap: "anywhere" }}>{v.name}</Typography>
                       <Typography sx={{ fontSize: "0.6875rem", color: "text.secondary" }}>Drive 19 · {cameraDetails(v)}</Typography>
                     </Box>
-                    {cameraPicks.some((x) => x.path === v.path) && <IconButton size="small" disabled={disabled} aria-label={`Take ${v.name} off this story`} onClick={() => patch({ camera: cameraPicks.filter((x) => x.path !== v.path) })}><X size={14} /></IconButton>}
+                    <IconButton size="small" disabled={disabled} aria-label={`Take ${v.name} off this story`} title="Take off this story" onClick={() => setCameraVideo(v, false)}><X size={14} /></IconButton>
                   </Box>
                 ))}
               </Box>
             )}
-            {visuals.others.length > 0 && <Box sx={{ mb: 1 }}><FileRows files={visuals.others} /></Box>}
+            {moreTiles > 0 && <Button size="small" onClick={() => setShowAll(true)} sx={{ mb: 1, color: "text.primary" }}>Show all {visuals.entries.length}</Button>}
+            {visuals.others.map((file) => (
+              <Box key={file.id} sx={{ display: "flex", alignItems: "center", gap: 0.5, mb: 0.5 }}>
+                <Box sx={{ flex: 1, minWidth: 0 }}><FileRows files={[file]} /></Box>
+                {!file.ftpPath && <IconButton size="small" disabled={disabled} aria-label={`Take ${file.fileName} off this story`} title="Take off this story" onClick={() => takeOff(file, true)}><X size={14} /></IconButton>}
+              </Box>
+            ))}
+            {visuals.takenOff.length > 0 && (
+              <Box component="ul" aria-label="Taken off this story" sx={{ listStyle: "none", m: 0, p: 0, mb: 1, maxHeight: 160, overflowY: "auto" }}>
+                {visuals.takenOff.map((file) => (
+                  <Box component="li" key={file.id} sx={{ display: "flex", alignItems: "center", gap: 1, fontSize: "0.75rem", color: "text.secondary" }}>
+                    <Box component="span" sx={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>Taken off: {file.fileName}</Box>
+                    <Button size="small" disabled={disabled} aria-label={`Put ${file.fileName} back`} startIcon={<Undo2 size={13} />} onClick={() => takeOff(file, false)} sx={{ color: "text.primary" }}>Put back</Button>
+                  </Box>
+                ))}
+              </Box>
+            )}
             {visuals.unseen.length > 0 && (
               <Box component="ul" tabIndex={0} aria-label="Footage without a picture" sx={{ listStyle: "none", m: 0, p: 0, mb: 1, maxHeight: 160, overflowY: "auto" }}>
                 {visuals.unseen.map((f) => (
@@ -856,7 +904,12 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
                 ))}
               </Box>
             )}
-            {draft.footagePath && <Typography sx={{ fontFamily: MONO, fontSize: "0.6875rem", overflowWrap: "anywhere", mb: 1 }}><Box component="span" sx={{ color: "text.secondary" }}>Drive 20 </Box>{draft.footagePath}</Typography>}
+            {draft.footagePath && (
+              <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, mb: 1 }}>
+                <Typography sx={{ flex: 1, minWidth: 0, fontFamily: MONO, fontSize: "0.6875rem", overflowWrap: "anywhere" }}><Box component="span" sx={{ color: "text.secondary" }}>Drive 20 </Box>{draft.footagePath}</Typography>
+                <IconButton size="small" disabled={disabled} aria-label="Take the drive 20 folder off this story" title="Take the folder off this story" onClick={clearFolder}><X size={14} /></IconButton>
+              </Box>
+            )}
             {edited.has("footagePath") && !draft.footagePath && <Typography role="note" sx={{ fontSize: "0.75rem", color: "warning.main", mb: 1 }}>Folder cleared. Samvadia searches once more when the story is sent and may find the same folder again; to be sure, select the right one.</Typography>}
             {searchingFtp && <Typography role="status" sx={{ fontSize: "0.75rem", color: "text.secondary", mb: 0.75 }}>Looking for matching FTP visuals…</Typography>}
             {!searchingFtp && suggestions.length > 0 && (

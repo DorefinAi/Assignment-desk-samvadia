@@ -31,7 +31,7 @@ function FileStatus({ file, c }: { file: Attachment; c: ChatColors }) {
       ) : failed ? (
         "Failed to download"
       ) : (
-        [sizeLabel(file.sizeMb), fileExt(file.fileName), duration(file.durationSec)].filter(Boolean).join(" · ")
+        [file.leftOut ? "Taken off the story" : "", sizeLabel(file.sizeMb), fileExt(file.fileName), duration(file.durationSec)].filter(Boolean).join(" · ")
       )}
     </Typography>
   );
@@ -165,6 +165,7 @@ export function MediaTile({ file, aspect, wide = false, more = 0, onOpen, label:
           +{more}
         </Box>
       )}
+      {file.leftOut && more === 0 && <Box component="span" sx={{ position: "absolute", left: 6, top: 6, px: 0.625, borderRadius: "4px", backgroundColor: "rgba(0, 0, 0, 0.7)", color: "#fff", fontSize: "0.6875rem", lineHeight: 1.6 }}>Taken off the story</Box>}
       {children}
     </ButtonBase>
   );

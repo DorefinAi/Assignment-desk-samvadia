@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { IntakeItem, StoryDraft } from "@/types/desk";
-import { cameraToLink, EditedField, EMPTY_NEW_STORY, fillFromMessages, mergedAs, onlyTyped, refill, sameSender, sendProblem, slugOutdated, slugText, takeLatest, unchanged, wantedDraft } from "./newStoryDraft";
+import { cameraToLink, cameraToTakeOff, EditedField, EMPTY_NEW_STORY, filesToLeaveOut, fillFromMessages, isLeftOut, mergedAs, onlyTyped, refill, sameSender, sendProblem, slugOutdated, slugText, takeLatest, unchanged, wantedDraft } from "./newStoryDraft";
 import { reviewPatch } from "./selectionReview";
 import { activeSenderKey, groupBySender } from "./senderGroups";
 
@@ -179,4 +179,28 @@ test("drive 19 videos picked here stay when messages change, and only the missin
   assert.deepEqual(cameraToLink(draft, { camera: [{ path: "a" } as never] }), [video("b")]);
   assert.equal(cameraToLink(draft, { camera: undefined }).length, 2);
   assert.deepEqual(cameraToLink(EMPTY_NEW_STORY, { camera: [] }), []);
+});
+
+test("files taken off here stay out, the ones put back go with the story, and nothing is saved when nothing changed", () => {
+  const item = { attachments: [{ id: "a" }, { id: "b", leftOut: true }, { id: "c" }] } as unknown as IntakeItem;
+  assert.equal(filesToLeaveOut(EMPTY_NEW_STORY, item), null);
+  assert.deepEqual(filesToLeaveOut({ leftOut: { a: true } }, item), ["a", "b"]);
+  assert.deepEqual(filesToLeaveOut({ leftOut: { b: false } }, item), []);
+  assert.equal(filesToLeaveOut({ leftOut: { a: true, a2: true, b: true } }, { attachments: [{ id: "a", leftOut: true }] as never }), null);
+  assert.equal(isLeftOut({ leftOut: { b: false } }, { id: "b", leftOut: true }), false);
+  assert.deepEqual(onlyTyped({ ...EMPTY_NEW_STORY, leftOut: { a: true } }, new Set()).leftOut, { a: true });
+});
+
+test("a drive 19 video that came with the message and was taken off is unlinked only while it is on the story", () => {
+  assert.deepEqual(cameraToTakeOff({ cameraOff: ["a", "z"] }, { camera: [{ path: "a" }, { path: "b" }] as never }), ["a"]);
+  assert.deepEqual(cameraToTakeOff({}, { camera: [{ path: "a" }] as never }), []);
+});
+
+test("Use latest keeps the files and videos taken off here", () => {
+  const item = story("a", A);
+  const mine = { ...fillFromMessages(EMPTY_NEW_STORY, [item], none, item), leftOut: { f1: true }, cameraOff: ["v1"] };
+  const next = refill(mine, [item], [item, story("b", B)], none).draft;
+  assert.deepEqual([next.leftOut, next.cameraOff], [{ f1: true }, ["v1"]]);
+  const latest = takeLatest(mine, item, story("a", A, { body: "New text." })).draft;
+  assert.deepEqual([latest.leftOut, latest.cameraOff], [{ f1: true }, ["v1"]]);
 });

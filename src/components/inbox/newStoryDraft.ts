@@ -1,4 +1,4 @@
-import { CameraVideo, IntakeItem, Priority, StoryDraft } from "@/types/desk";
+import { Attachment, CameraVideo, IntakeItem, Priority, StoryDraft } from "@/types/desk";
 import { headlineFromStory, storyEdit } from "@/lib/storyEntry";
 import { keepEdits, proposedStory, sameStory, storedDraft } from "./selectionReview";
 
@@ -14,6 +14,10 @@ export interface NewStoryDraftState {
   footagePath: string | null;
   /** Videos picked on drive 19: linked to the story when it is sent, never copied */
   camera?: CameraVideo[];
+  /** Files of the dropped messages taken off here (true) or put back (false), by file id */
+  leftOut?: Record<string, boolean>;
+  /** Paths of drive 19 videos that came with a message and were taken off here */
+  cameraOff?: string[];
 }
 
 export type EditedField = "slug" | "story" | "reporter" | "visualType" | "location" | "category" | "priority" | "footagePath";
@@ -112,7 +116,7 @@ export function refill(draft: NewStoryDraftState, was: IntakeItem[], next: Intak
     draft: {
       slug: own("slug", "slug"), story: merged.draft.story, reporterId: own("reporter", "reporterId"), newName: draft.newName,
       visualType: own("visualType", "visualType"), location: own("location", "location"), category: own("category", "category"),
-      priority: own("priority", "priority"), footagePath: own("footagePath", "footagePath"), camera: draft.camera,
+      priority: own("priority", "priority"), footagePath: own("footagePath", "footagePath"), camera: draft.camera, leftOut: draft.leftOut, cameraOff: draft.cameraOff,
     },
   };
 }
@@ -121,6 +125,19 @@ export function refill(draft: NewStoryDraftState, was: IntakeItem[], next: Intak
 export const cameraToLink = (draft: Pick<NewStoryDraftState, "camera">, item: Pick<IntakeItem, "camera">): CameraVideo[] =>
   (draft.camera ?? []).filter((video) => !item.camera?.some((link) => link.path === video.path));
 
+/** Is this file staying out of the story? The desk's own choice, or what Samvadia has */
+export const isLeftOut = (draft: Pick<NewStoryDraftState, "leftOut">, file: Pick<Attachment, "id" | "leftOut">) => draft.leftOut?.[file.id] ?? !!file.leftOut;
+
+/** The files to leave out of the story, when that is not what Samvadia has yet; null when it is */
+export function filesToLeaveOut(draft: Pick<NewStoryDraftState, "leftOut">, item: Pick<IntakeItem, "attachments">): string[] | null {
+  const differs = item.attachments.some((file) => isLeftOut(draft, file) !== !!file.leftOut);
+  return differs ? item.attachments.filter((file) => isLeftOut(draft, file)).map((file) => file.id) : null;
+}
+
+/** Drive 19 videos on the story that the desk took off here */
+export const cameraToTakeOff = (draft: Pick<NewStoryDraftState, "cameraOff">, item: Pick<IntakeItem, "camera">): string[] =>
+  (item.camera ?? []).map((link) => link.path).filter((path) => draft.cameraOff?.includes(path));
+
 /** Everything the desk set itself, and nothing that came from messages that have left the panel */
 export function onlyTyped(draft: NewStoryDraftState, edited: ReadonlySet<EditedField>): NewStoryDraftState {
   const keep = <K extends keyof NewStoryDraftState>(field: EditedField, key: K) => (edited.has(field) ? draft[key] : EMPTY_NEW_STORY[key]);
@@ -128,6 +145,7 @@ export function onlyTyped(draft: NewStoryDraftState, edited: ReadonlySet<EditedF
     slug: keep("slug", "slug"), story: keep("story", "story"), reporterId: keep("reporter", "reporterId"), newName: draft.newName,
     visualType: keep("visualType", "visualType"), location: keep("location", "location"), category: keep("category", "category"),
     priority: keep("priority", "priority"), footagePath: keep("footagePath", "footagePath"), camera: draft.camera,
+    leftOut: draft.leftOut, cameraOff: draft.cameraOff,
   };
 }
 
