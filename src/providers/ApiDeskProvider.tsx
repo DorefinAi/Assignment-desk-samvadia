@@ -14,8 +14,8 @@ import { matchesFilters, rangeWindow, toIstIso } from "@/lib/ist";
 import { dayOf } from "@/lib/slug";
 import { Access, can, canLoadStories, isRole, Role } from "@/lib/rbac";
 import { DeskUser } from "@/data/users";
-import { DeskContext, DeskContextValue, NoticeTone, ReporterOption, StoryCopy } from "./deskContext";
-import { addReporter, listReporters, Reporter } from "@/lib/apiReporters";
+import { DeskContext, DeskContextValue, contactKey, NoticeTone, ReporterOption, SaveSenderInput, StoryCopy } from "./deskContext";
+import { addReporter, listReporters, Reporter, toReporter } from "@/lib/apiReporters";
 import { reporterCode } from "@/lib/storyEntry";
 
 const SAVE_AFTER_MS = 700;
@@ -23,7 +23,7 @@ const META_RETRIES = 4; // /desk/meta asked again after 5, 10, 20 and 40 s when 
 const META_RETRY_MS = 5000;
 type SaveResult = "ok" | "stale" | "error";
 const NO_ITEMS: IntakeItem[] = [];
-const reporterOption = (r: Reporter): ReporterOption => ({ id: r.id, name: r.name, cityCode: r.districtCode, slugCode: r.slugCode });
+const reporterOption = (r: Reporter): ReporterOption => ({ id: r.id, name: r.name, cityCode: r.districtCode, slugCode: r.slugCode, contacts: [...r.phones, ...r.emails].map(contactKey) });
 const RELOAD_DEBOUNCE_MS = 400;
 const RELOAD_MAX_WAIT_MS = 2000;
 /** Changed stories read on their own per turn; more than this and one list reload is cheaper */
@@ -70,6 +70,8 @@ function itemsQuery(filters: InboxFilters, full: boolean): string {
 interface ApiMeta {
   brain?: { tags_ui?: boolean; beats: string[]; urgency: string[]; sensitivity: string[]; max_entities: number } | null;
   district?: { suggest?: boolean | null; at_approve?: boolean | null; no_district?: boolean | null } | null;
+  /** Drive 19 is connected */
+  camera?: boolean;
 }
 
 /** A story the backend merged into another one (review_state 'merged', or merged_into set) */
@@ -1075,6 +1077,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
   // The district switches come from the same answer; missing (older backend) keeps both district pieces hidden.
   const [tagsUi, setTagsUi] = useState(false);
   const [districtFlags, setDistrictFlags] = useState<DistrictFlags | null>(null);
+  const [cameraOn, setCameraOn] = useState(false);
   useEffect(() => {
     if (!detailAllowed) return;
     let live = true;
@@ -1085,6 +1088,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
         if (m) {
           setTagsUi(!!m.brain?.tags_ui);
           setDistrictFlags(toDistrictFlags(m.district));
+          setCameraOn(!!m.camera);
         }
         // retry only a failed request (it clears the cache); an answer without these settings is final
         else if (attempt < META_RETRIES) timer = setTimeout(() => ask(attempt + 1), META_RETRY_MS * 2 ** attempt);
@@ -1217,7 +1221,16 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     }
   }, [merge]);
 
-  const hasCamera = items.some((i) => i.camera !== undefined);
+  const leaveOut = useCallback(async (id: string, fileIds: string[]): Promise<string | null> => {
+    try {
+      merge(itemOf(await api<{ item: ApiItem }>(`/desk/items/${id}/media/left-out`, { method: "PUT", body: { media_ids: fileIds } })));
+      return null;
+    } catch (err) {
+      return err instanceof Error ? err.message : "Could not save. Try again.";
+    }
+  }, [merge]);
+
+  const hasCamera = cameraOn || items.some((i) => i.camera !== undefined);
   const cameraVideosNew = useCallback(async ({ q, day, days, unused, fresh }: CameraQuery): Promise<CameraList> => {
     const params = new URLSearchParams({ q, days: String(days) });
     if (day) params.set("day", day);
@@ -1270,6 +1283,20 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       throw err;
     }
   }, [reporters, fail]);
+
+  const saveSender = useCallback(async ({ itemId, reporterId, name, districtCode }: SaveSenderInput): Promise<string | null> => {
+    let saved: { reporter: ApiReporter; stories: number };
+    try {
+      saved = await api("/desk/reporters/sender", { method: "POST", body: { item_id: itemId, district_code: districtCode || null, ...(reporterId ? { reporter_id: reporterId } : { name: name.trim(), slug_code: reporterCode(name, reporters) }) } });
+    } catch (err) {
+      return isForbidden(err) ? ACCESS_CHANGED : err instanceof Error ? err.message : "Could not save. Try again.";
+    }
+    const option = reporterOption(toReporter(saved.reporter));
+    setReporters((list) => [...list.filter((r) => r.id !== option.id), option]);
+    setNotice(`${option.name} is saved. Their next messages${saved.stories ? ` and ${saved.stories} waiting ${saved.stories === 1 ? "story" : "stories"}` : ""} carry this name.`, "success");
+    void load();
+    return null;
+  }, [reporters, setNotice, load]);
 
   /** POST /desk/items (New story). The reply is the full story; it joins the list at once, so the inbox can open it. */
   const createStory = useCallback(
@@ -1378,12 +1405,14 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       cameraVideos,
       setCamera,
       hasCamera,
+      leaveOut,
+      saveSender,
       cameraVideosNew,
       footageOf,
       createStory,
       announce,
     }),
-    [hasCamera, cameraVideosNew, footageOf, shownItems, folders, feed, runs, reviewer, role, access, users, reporters, notice, setNotice, setUserRole, refresh, updateDraft, readStory, saveStory, ensureReporter, resetSlug, generateSlug, setReporter, setTags, tagChoices, eventChoices, tagsUi, approve, mergeStories, unmergeStory, districtFlags, setDistrict, districtChoices, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, filters, setFilters, kindCounts, historyLoading, listFor, historyProblem, listError, storiesAllowed, districts, recheckFootage, setFootage, browseFtp, searchFootage, searchFootageNew, cameraLook, cameraVideos, setCamera, createStory, announce, markRead, markUnread]
+    [hasCamera, leaveOut, saveSender, cameraVideosNew, footageOf, shownItems, folders, feed, runs, reviewer, role, access, users, reporters, notice, setNotice, setUserRole, refresh, updateDraft, readStory, saveStory, ensureReporter, resetSlug, generateSlug, setReporter, setTags, tagChoices, eventChoices, tagsUi, approve, mergeStories, unmergeStory, districtFlags, setDistrict, districtChoices, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, filters, setFilters, kindCounts, historyLoading, listFor, historyProblem, listError, storiesAllowed, districts, recheckFootage, setFootage, browseFtp, searchFootage, searchFootageNew, cameraLook, cameraVideos, setCamera, createStory, announce, markRead, markUnread]
   );
 
   return <DeskContext.Provider value={value}>{children}</DeskContext.Provider>;

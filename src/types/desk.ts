@@ -60,6 +60,8 @@ export interface Attachment {
   fileUrl?: string | null;
   /** Where the original sits on the FTP, once it is there */
   ftpPath?: string | null;
+  /** The desk took it off the story: it stays with its message and is not saved with the story */
+  leftOut?: boolean;
 }
 
 /** One WhatsApp message or one email in the story's thread */

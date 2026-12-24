@@ -18,11 +18,24 @@ export interface RefreshResult {
 }
 
 /** A reporter the desk can pick for a story from an unknown sender */
+export interface SaveSenderInput {
+  /** The message; Samvadia takes the number or address from it */
+  itemId: string;
+  reporterId: string | null;
+  name: string;
+  districtCode: string;
+}
+
+/** A number or address in one form, to compare a sender with the saved reporters */
+export const contactKey = (contact: string) => (contact.includes("@") ? contact.trim().toLowerCase() : contact.replace(/\D/g, ""));
+
 export interface ReporterOption {
   id: string;
   name: string;
   cityCode: string;
   slugCode: string;
+  /** Their saved numbers (digits) and addresses (lower case) */
+  contacts?: string[];
 }
 
 export interface StoryCopy {
@@ -62,6 +75,10 @@ export interface DeskContextValue {
   saveStory: (id: string, version: number, patch: Partial<StoryDraft>, extra?: { reporterId?: string; visualType?: string | null }) => Promise<StoryCopy>;
   /** Create and select a real reporter from an inline name. Throws when Samvadia did not save it. */
   ensureReporter: (name: string, districtCode: string) => Promise<ReporterOption>;
+  /** Save who a message is from: a reporter from the list, or a new one. Resolves to an error to show, or null when done. */
+  saveSender: (input: SaveSenderInput) => Promise<string | null>;
+  /** The files that stay out of a story (all of them; the others go with it). Resolves to an error, or null when done. */
+  leaveOut: (itemId: string, fileIds: string[]) => Promise<string | null>;
   updateDraft: (id: string, patch: Partial<StoryDraft>) => void;
   resetSlug: (id: string) => void;
   /** Build the slug of a story that has a reporter but no slug yet (rules + trained model); the editor asks once on open */

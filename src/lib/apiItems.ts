@@ -96,6 +96,8 @@ export interface ApiMedia {
   preview_url?: string | null;
   /** "/media/{id}/file": a document's original */
   file_url?: string | null;
+  /** Taken off the story in New story */
+  left_out?: boolean;
 }
 
 export interface ApiMessage {
@@ -446,6 +448,7 @@ function toAttachment(m: ApiMedia): Attachment {
     previewUrl: mediaUrl(m.preview_url),
     fileUrl: mediaUrl(m.file_url),
     ftpPath: m.ftp_path ?? null,
+    leftOut: !!m.left_out,
   };
 }
 
@@ -487,7 +490,7 @@ export function toIntakeItem(item: ApiItem): IntakeItem {
     id: item.id,
     source: item.source,
     sender: {
-      name: item.sender_name || item.reporter?.name || item.sender_contact || "Unknown sender",
+      name: item.reporter?.name || item.sender_name || item.sender_contact || "Unknown sender",
       contact: item.sender_contact ?? "",
       role: known ? "Reporter" : item.source === "outlook" ? "Press release" : "Unknown sender",
     },

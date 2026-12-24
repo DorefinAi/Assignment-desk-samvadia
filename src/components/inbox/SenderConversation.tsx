@@ -3,14 +3,18 @@
 // One reporter's chronological chat across WhatsApp and Outlook. Stories are draggable into New story;
 // Reject lives in each story's right-click menu. The chat scrolls independently of the reporter list.
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Box, IconButton, Typography } from "@mui/material";
-import { ArrowLeft } from "lucide-react";
+import { Box, Button, IconButton, Typography } from "@mui/material";
+import { ArrowLeft, UserPlus } from "lucide-react";
 import { SOURCE_META } from "@/components/common/shared";
 import ChatAvatar from "./ChatAvatar";
 import StoryBlock from "./StoryBlock";
 import { SenderGroup } from "./senderGroups";
 import { buildTimeline, plural } from "./threadModel";
 import NewsroomReply from "./NewsroomReply";
+import SaveReporterDialog from "./SaveReporterDialog";
+import { useDesk } from "@/providers/DeskProvider";
+import { contactKey } from "@/providers/deskContext";
+import { useCan } from "@/hooks/useCan";
 import { useChatColors } from "./chatTheme";
 
 interface Props {
@@ -29,6 +33,11 @@ export default function SenderConversation({ group, onBack, highlight = "", view
   const heading = useRef<HTMLHeadingElement>(null);
   const latest = group.latest;
   const email = group.sources.length === 1 && group.sources[0] === "outlook";
+  const { live, reporters } = useDesk();
+  const mayReview = useCan("intake.review");
+  const [saving, setSaving] = useState(false);
+  // Nobody in the reporter list has this number or address yet
+  const unsaved = live && mayReview && !group.items.some((item) => item.reporterId) ? group.items.find((item) => item.sender.contact && !item.mergedInto && !reporters.some((r) => r.contacts?.includes(contactKey(item.sender.contact)))) : undefined;
   const stories = useMemo(() => [...group.items].reverse(), [group.items]);
   const timeline = useMemo(() => buildTimeline(stories), [stories]);
 
@@ -63,6 +72,7 @@ export default function SenderConversation({ group, onBack, highlight = "", view
           <Typography component="h2" ref={heading} tabIndex={-1} noWrap sx={{ fontSize: "0.9375rem", fontWeight: 600 }}>{latest.sender.name}{!email && latest.sender.role ? ` · ${latest.sender.role}` : ""}</Typography>
           <Typography noWrap sx={{ fontSize: "0.78125rem", color: c.meta }}>{[latest.sender.contact, latest.district?.name, group.sources.map((source) => SOURCE_META[source].label).join(" + "), plural(stories.length, "story", "stories")].filter(Boolean).join(" · ")}</Typography>
         </Box>
+        {unsaved && <Button size="small" variant="outlined" startIcon={<UserPlus size={14} />} aria-haspopup="dialog" onClick={() => setSaving(true)} sx={{ flexShrink: 0, borderColor: "divider", color: "text.primary", backgroundColor: c.bubble }}>Save reporter</Button>}
       </Box>
       <Box
         ref={scroller}
@@ -80,6 +90,7 @@ export default function SenderConversation({ group, onBack, highlight = "", view
           </React.Fragment>
         ))}
       </Box>
+      {saving && unsaved && <SaveReporterDialog item={unsaved} onClose={() => setSaving(false)} />}
     </Box>
   );
 }
