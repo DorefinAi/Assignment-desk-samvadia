@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Box, Button, InputAdornment, TextField, Typography } from "@mui/material";
 import { ChevronDown, ChevronRight, Folder, FolderOpen, FolderPen, Inbox, Search, Server } from "lucide-react";
@@ -8,17 +8,33 @@ import { useDesk } from "@/providers/DeskProvider";
 import { FtpFolder } from "@/types/desk";
 import { FTP_ROOT, filedName, folderPath, locationName } from "@/lib/slug";
 import { FTP_HOST } from "@/lib/rss";
+import { api, apiEnabled } from "@/lib/api";
 import { EmptyState, formatStamp, KIND_ICON, listFrameSx, MONO, PriorityTag } from "@/components/common/shared";
 import FolderDialog from "@/components/ftp/FolderDialog";
 import { useCan } from "@/hooks/useCan";
 import { canOpen } from "@/lib/rbac";
 
+interface Drive { connected: boolean; free_bytes: number | null }
+/** 982 GB, 1.8 TB */
+const space = (bytes: number) => { const gb = bytes / 1024 ** 3; return gb >= 1000 ? `${(gb / 1024).toFixed(1)} TB` : `${gb.toFixed(0)} GB`; };
+const ROOT = apiEnabled ? "Newsroom drive" : FTP_ROOT;
+
 type Filter = { date: string; location?: string } | null;
 
 export default function FtpPage() {
-  const { folders, items, feed, access } = useDesk();
+  const { folders, items, feed, access, districts } = useDesk();
+  const placeName = (code: string) => districts.find((d) => d.code === code)?.name ?? locationName(code);
   const canOpenInbox = canOpen(access, "/inbox");
   const canRename = useCan("ftp.rename");
+  const [drive, setDrive] = useState<Drive | "failed" | null>(null);
+  useEffect(() => {
+    if (!apiEnabled) return;
+    let live = true;
+    api<Drive>("/desk/drive").then((d) => { if (live) setDrive(d); }).catch(() => { if (live) setDrive("failed"); });
+    return () => { live = false; };
+  }, []);
+  const connected = !apiEnabled || (drive !== null && drive !== "failed" && drive.connected);
+  const freeBytes = drive !== null && drive !== "failed" ? drive.free_bytes : null;
   const [filter, setFilter] = useState<Filter>(null);
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState<string | null>(null);
@@ -52,29 +68,28 @@ export default function FtpPage() {
         <Box sx={{ flex: 1, minWidth: 200 }}>
           <Typography sx={{ fontSize: "0.875rem", fontWeight: 700, display: "flex", alignItems: "center", gap: 1 }}>
             Newsroom FTP
-            <Box component="span" sx={{ display: "inline-flex", alignItems: "center", gap: 0.5, fontSize: "0.6875rem", fontWeight: 600, color: "success.main" }}>
-              <Box component="span" sx={{ width: 6, height: 6, borderRadius: "50%", backgroundColor: "currentColor" }} /> Connected
+            <Box component="span" sx={{ display: "inline-flex", alignItems: "center", gap: 0.5, fontSize: "0.6875rem", fontWeight: 600, color: connected ? "success.main" : drive === null ? "text.secondary" : "error.main" }}>
+              <Box component="span" sx={{ width: 6, height: 6, borderRadius: "50%", backgroundColor: "currentColor" }} /> {connected ? "Connected" : drive === null ? "Checking…" : drive === "failed" ? "Could not check" : "Not connected"}
             </Box>
           </Typography>
           <Typography sx={{ fontSize: "0.75rem", color: "text.secondary", fontFamily: MONO }}>
-            {FTP_HOST}
-            {FTP_ROOT}
+            {apiEnabled ? "Folders of the approved stories shown in Intake" : `${FTP_HOST}${FTP_ROOT}`}
           </Typography>
         </Box>
         <Stat label="Folders" value={String(folders.length)} />
         <Stat label="Media filed" value={`${totalMb.toFixed(0)} MB`} />
-        <Stat label="Disk free" value="1.8 TB" />
+        <Stat label="Disk free" value={!apiEnabled ? "1.8 TB" : freeBytes === null ? "–" : space(freeBytes)} />
       </Box>
 
       <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "240px minmax(0, 1fr)" }, gap: 2, alignItems: "start" }}>
         {/* Folder tree */}
         <Box component="nav" aria-label="FTP folders by day and location" sx={{ ...listFrameSx, p: 1 }}>
-          <TreeButton active={!filter} onClick={() => setFilter(null)} depth={0} icon={<FolderOpen size={15} />} label={FTP_ROOT.split("/").pop() ?? "desk"} count={folders.length} />
+          <TreeButton active={!filter} onClick={() => setFilter(null)} depth={0} icon={<FolderOpen size={15} />} label={apiEnabled ? "All folders" : FTP_ROOT.split("/").pop() ?? "desk"} count={folders.length} />
           {tree.map(({ date, locations }) => (
             <React.Fragment key={date}>
               <TreeButton active={filter?.date === date && !filter.location} onClick={() => setFilter({ date })} depth={1} icon={<Folder size={15} />} label={date} count={locations.reduce((n, [, c]) => n + c, 0)} />
               {locations.map(([code, count]) => (
-                <TreeButton key={code} active={filter?.date === date && filter.location === code} onClick={() => setFilter({ date, location: code })} depth={2} icon={<Folder size={14} />} label={`${code} · ${locationName(code)}`} count={count} />
+                <TreeButton key={code} active={filter?.date === date && filter.location === code} onClick={() => setFilter({ date, location: code })} depth={2} icon={<Folder size={14} />} label={`${code} · ${placeName(code)}`} count={count} />
               ))}
             </React.Fragment>
           ))}
@@ -84,7 +99,7 @@ export default function FtpPage() {
         <Box sx={{ minWidth: 0 }}>
           <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1.5, flexWrap: "wrap" }}>
             <Typography sx={{ fontSize: "0.875rem", fontWeight: 700, mr: "auto", fontFamily: MONO, wordBreak: "break-all" }}>
-              {filter ? `${FTP_ROOT}/${filter.date}/${filter.location ? `${filter.location}/` : ""}` : `${FTP_ROOT}/`}
+              {filter ? `${ROOT} / ${filter.date}${filter.location ? ` / ${placeName(filter.location)}` : ""}` : ROOT}
             </Typography>
             <TextField
               size="small"
@@ -125,14 +140,15 @@ export default function FtpPage() {
                     </Box>
                     <Box sx={{ display: { xs: "none", sm: "block" }, textAlign: "right", flexShrink: 0, mr: 1 }}>
                       <Typography sx={{ fontSize: "0.75rem" }}>
-                        {item?.partial ? locationName(folder.locationCode) : `${files.length + 1} files · ${locationName(folder.locationCode)}`}
+                        {item?.partial ? placeName(folder.locationCode) : `${files.length} ${files.length === 1 ? "file" : "files"} · ${placeName(folder.locationCode)}`}
                       </Typography>
                       <Typography sx={{ fontSize: "0.6875rem", color: "text.secondary" }}>
-                        {folder.updatedAt ? `Changed ${formatStamp(folder.updatedAt)}` : `Created ${formatStamp(folder.createdAt)}`}
-                        {entry && (entry.live ? (entry.pulledAt ? " · read by Octopus" : " · waiting for Octopus") : " · not in feed")}
+                        {folder.updatedAt ? `Changed ${formatStamp(folder.updatedAt)}` : `${apiEnabled ? "Received" : "Created"} ${formatStamp(folder.createdAt)}`}
+                        {!apiEnabled && entry && (entry.live ? (entry.pulledAt ? " · read by Octopus" : " · waiting for Octopus") : " · not in feed")}
                       </Typography>
                     </Box>
-                    {canRename && (
+                    {/* The server refuses a new slug once Octopus has the story */}
+                    {canRename && !(apiEnabled && item?.stage === "published") && (
                       <Button size="small" variant="outlined" onClick={() => setRenaming(folder)} startIcon={<FolderPen size={14} />} sx={{ minHeight: 32, flexShrink: 0, borderColor: "divider", color: "text.primary" }}>
                         Rename or move
                       </Button>
@@ -141,9 +157,10 @@ export default function FtpPage() {
 
                   {expanded && (
                     <Box sx={{ px: 1.5, pb: 1.5, pl: { xs: 1.5, sm: 7 } }}>
-                      <Typography sx={{ fontFamily: MONO, fontSize: "0.6875rem", color: "text.secondary", mb: 0.75, wordBreak: "break-all" }}>{folderPath(folder.date, folder.locationCode, folder.slug)}</Typography>
+                      <Typography sx={{ fontFamily: MONO, fontSize: "0.6875rem", color: "text.secondary", mb: 0.75, wordBreak: "break-all" }}>{folder.path ?? (apiEnabled ? "The folder is being made." : folderPath(folder.date, folder.locationCode, folder.slug))}</Typography>
                       <Box sx={{ borderRadius: "8px", border: "1px solid", borderColor: "divider" }}>
-                        <FileRow icon={<KIND_ICON.document size={14} />} name={`${folder.slug}.txt`} size="2 KB" note="headline and story text" />
+                        {!apiEnabled && <FileRow icon={<KIND_ICON.document size={14} />} name={`${folder.slug}.txt`} size="2 KB" note="headline and story text" />}
+                        {apiEnabled && !item?.partial && files.length === 0 && <Typography sx={{ px: 1.5, py: 1, fontSize: "0.75rem", color: "text.secondary" }}>No files saved from messages.</Typography>}
                         {item?.partial && (
                           <Typography sx={{ px: 1.5, py: 1, borderTop: "1px solid", borderColor: "divider", fontSize: "0.75rem", color: "text.secondary" }}>
                             {canOpenInbox ? "Open the story in intake to see its footage and photos." : "The footage and photo list is shown only to people who can open Intake."}
@@ -151,7 +168,7 @@ export default function FtpPage() {
                         )}
                         {files.map((a, i) => {
                           const Icon = KIND_ICON[a.kind];
-                          return <FileRow key={a.id} icon={<Icon size={14} />} name={filedName(folder.slug, i, a.fileName, a.kind)} size={`${a.sizeMb.toFixed(1)} MB`} note={`from ${a.fileName}`} />;
+                          return <FileRow key={a.id} icon={<Icon size={14} />} name={a.ftpPath?.split("/").pop() || (apiEnabled ? a.fileName : filedName(folder.slug, i, a.fileName, a.kind))} size={`${a.sizeMb.toFixed(1)} MB`} note={`from ${a.fileName}`} />;
                         })}
                       </Box>
                       {item && canOpenInbox && (

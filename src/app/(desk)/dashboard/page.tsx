@@ -197,8 +197,8 @@ export default function DashboardPage() {
           {showConnections && (
             <Panel title="Connections" hint={apiEnabled ? undefined : "Demo values until the real accounts are connected."}>
               {[
-                { name: "WhatsApp Business", detail: WHATSAPP_ACCOUNT, at: lastRun("whatsapp")?.at },
-                { name: "Outlook mailbox", detail: OUTLOOK_MAILBOX, at: lastRun("outlook")?.at },
+                { name: "WhatsApp Business", detail: apiEnabled ? "Messages from reporters" : WHATSAPP_ACCOUNT, at: lastRun("whatsapp")?.at },
+                { name: "Outlook mailbox", detail: apiEnabled ? "Emails to the desk" : OUTLOOK_MAILBOX, at: lastRun("outlook")?.at },
                 { name: "Newsroom FTP", detail: "Folders and media", at: folders[0]?.updatedAt ?? folders[0]?.createdAt },
                 { name: "Octopus (RSS)", detail: "Reads the RSS feed", at: lastRun("octopus")?.at },
               ].map((c, i) => (

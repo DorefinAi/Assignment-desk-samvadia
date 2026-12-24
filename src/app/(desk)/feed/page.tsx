@@ -9,9 +9,16 @@ import { FEED_URL } from "@/data/intakeData";
 import { buildFeedXml } from "@/lib/rss";
 import { locationName } from "@/lib/slug";
 import { useCan } from "@/hooks/useCan";
+import { apiEnabled } from "@/lib/api";
+import LiveFeed from "@/components/feed/LiveFeed";
 import { clock, EmptyState, formatStamp, listFrameSx, MONO, Panel, PriorityTag, Slug } from "@/components/common/shared";
 
 export default function FeedPage() {
+  return apiEnabled ? <LiveFeed /> : <DemoFeed />;
+}
+
+/** Without a backend: the demo data */
+function DemoFeed() {
   const { feed, items, folders, runs, setFeedLive } = useDesk();
   const canManage = useCan("feed.manage");
   const canSeeXml = useCan("feed.xml");

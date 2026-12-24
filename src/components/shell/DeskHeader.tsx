@@ -10,7 +10,7 @@ import { useDesk } from "@/providers/DeskProvider";
 
 const HINTS: Record<string, string> = {
   "/dashboard": "WhatsApp and Outlook intake for one day, and who sent the news.",
-  "/ftp": "One folder per approved story. Rename the slug or move it to another location.",
+  "/ftp": "One folder per approved story, as it is on the newsroom drive.",
   "/feed": "What Octopus reads. Each approved story is one entry.",
   "/access": "Who can see and change what on the assignment desk.",
 };
