@@ -5,7 +5,7 @@
 import React, { memo, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, ListItemIcon, ListItemText, Menu, MenuItem, Typography } from "@mui/material";
-import { ChevronDown, FolderSearch, FolderTree, Plus, Rss, Split, XCircle } from "lucide-react";
+import { ChevronDown, FolderSearch, FolderTree, Plus, Rss, Split, Undo2, XCircle } from "lucide-react";
 import { useDesk } from "@/providers/DeskProvider";
 import { useCan } from "@/hooks/useCan";
 import { IntakeItem } from "@/types/desk";
@@ -250,9 +250,12 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
       </Box>}
 
       {item.stage === "rejected" && item.rejectReason && (
-        <Typography sx={{ px: 1.75, py: 0.75, fontSize: "0.75rem", color: "error.main" }}>
-          {item.reviewedBy ? `Rejected by ${item.reviewedBy}` : "Rejected"}: {item.rejectReason}
-        </Typography>
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1, px: 1.75, py: 0.75 }}>
+          <Typography sx={{ flex: 1, minWidth: 0, fontSize: "0.75rem", color: "error.main", overflowWrap: "anywhere" }}>
+            {item.reviewedBy ? `Rejected by ${item.reviewedBy}` : "Rejected"}: {item.rejectReason}
+          </Typography>
+          {canReview && !item.mergedInto && <Button variant="outlined" size="small" onClick={() => desk.reopen(item.id)} startIcon={<Undo2 size={13} />} sx={quiet}>Move back to review</Button>}
+        </Box>
       )}
 
       {warn && hint && <Typography sx={{ px: 1.75, py: 0.75, ...note, color: "#C2410C" }}>{hint}</Typography>}
