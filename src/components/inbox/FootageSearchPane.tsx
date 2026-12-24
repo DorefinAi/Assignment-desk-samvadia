@@ -8,6 +8,7 @@ import { Box, Button, ButtonBase, CircularProgress, MenuItem, TextField, Typogra
 import { File, Folder, Search } from "lucide-react";
 import { FootageHit, FootageSearch, FootageSearchQuery } from "@/types/desk";
 import { useDesk } from "@/providers/DeskProvider";
+import { isHelperFile } from "@/lib/footageFiles";
 import { istStamp } from "@/lib/ist";
 import { MONO } from "@/components/common/shared";
 import { megabytes } from "./footageMeta";
@@ -71,7 +72,7 @@ export default function FootageSearchPane({ searchKey, ownDistrict, search: runS
   }, [runSearch, q, days, district, fresh, key]);
 
   const loading = !!district && result?.key !== key;
-  const hits = result?.found?.results ?? [];
+  const hits = (result?.found?.results ?? []).filter((h) => h.dir || !isHelperFile(h.name));
   const total = result?.found?.total ?? 0;
 
   const tryAgain = () => setRetry((r) => ({ n: r.n + 1, of: search }));

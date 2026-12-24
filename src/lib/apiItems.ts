@@ -1,4 +1,5 @@
 // The backend's item JSON (app/serialize.py item_out) and how it becomes the desk's IntakeItem.
+import { isHelperFile } from "./footageFiles";
 import { API_URL } from "./api";
 import { storyEntryProblem } from "./storyEntry";
 import { AiSuggestion, Attachment, AttachmentKind, DELIVERY_STATUSES, DeliveryStatus, DeskEvent, District, DownloadState, Footage, FOOTAGE_STATUSES, FootageFile, FootagePreviewState, FootageSearch, FootageStatus, FtpListing, IntakeItem, ITEM_KINDS, ItemKind, KindCounts, ParsedSlug, Priority, ReviewState, Source, Stage, ThreadMessage, BrainTags, CameraLink, CameraMatch, CameraVideo, TagSource, DistrictFlags, DistrictSuggestion, DistrictSuggestionSource, NewStoryInput } from "@/types/desk";
@@ -325,7 +326,7 @@ function toFootageFile(x: ApiFootageFile, folder: string | null): FootageFile {
 
 function toFootage(f: ApiFootage | null | undefined): Footage | undefined {
   if (!f || !FOOTAGE_STATUSES.includes(f.status as FootageStatus)) return undefined;
-  const files = (f.files ?? []).map((x) => toFootageFile(x, f.path ?? null));
+  const files = (f.files ?? []).filter((x) => !isHelperFile(x.name)).map((x) => toFootageFile(x, f.path ?? null));
   const total = f.previews?.total;
   return {
     status: f.status as FootageStatus,
