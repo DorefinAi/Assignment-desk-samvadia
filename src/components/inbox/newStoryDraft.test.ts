@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { IntakeItem, StoryDraft } from "@/types/desk";
-import { cameraToLink, cameraToTakeOff, EditedField, EMPTY_NEW_STORY, filesToLeaveOut, fillFromMessages, isLeftOut, mergedAs, onlyTyped, refill, sameSender, sendProblem, slugOutdated, slugText, takeLatest, unchanged, wantedDraft } from "./newStoryDraft";
+import { cameraToLink, cameraToTakeOff, EditedField, EMPTY_NEW_STORY, filesToLeaveOut, fillFromMessages, footageToLeaveOut, isFootageOff, isLeftOut, mergedAs, onlyTyped, refill, sameSender, sendProblem, slugOutdated, slugText, takeLatest, unchanged, wantedDraft } from "./newStoryDraft";
 import { reviewPatch } from "./selectionReview";
 import { activeSenderKey, groupBySender } from "./senderGroups";
 
@@ -203,4 +203,16 @@ test("Use latest keeps the files and videos taken off here", () => {
   assert.deepEqual([next.leftOut, next.cameraOff], [{ f1: true }, ["v1"]]);
   const latest = takeLatest(mine, item, story("a", A, { body: "New text." })).draft;
   assert.deepEqual([latest.leftOut, latest.cameraOff], [{ f1: true }, ["v1"]]);
+});
+
+test("a footage file taken off here stays out, one put back comes in, and another folder's choice is not used", () => {
+  const footage = { path: "/CHURU/DEC/241226/GAS", leftOut: ["old.mp4"] };
+  assert.equal(footageToLeaveOut({}, footage), null);
+  assert.equal(footageToLeaveOut({ footageOff: { "/CHURU/DEC/241226/OTHER/1.mp4": true } }, footage), null);
+  const draft = { footageOff: { "/CHURU/DEC/241226/GAS/BYTES/1.mp4": true, "/CHURU/DEC/241226/GAS/old.mp4": false } };
+  assert.deepEqual(footageToLeaveOut(draft, footage), ["BYTES/1.mp4"]);
+  assert.equal(isFootageOff(draft, footage, "BYTES/1.mp4"), true);
+  assert.equal(isFootageOff(draft, footage, "old.mp4"), false);
+  assert.equal(isFootageOff({}, footage, "old.mp4"), true);
+  assert.equal(footageToLeaveOut(draft, { path: null }), null);
 });

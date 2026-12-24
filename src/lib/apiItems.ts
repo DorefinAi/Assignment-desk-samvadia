@@ -50,6 +50,7 @@ export interface ApiFootage {
   /** Previews made so far; missing on an older backend */
   previews?: { done?: number | null; total?: number | null } | null;
 }
+  left_out?: string[] | null;
 
 export interface ApiFootageFile {
   name: string;
@@ -347,6 +348,7 @@ export function toFtpListing(raw: { path: string; entries?: { name: string; dir:
 }
 
 export function toFootageSearch(raw: { total?: number; results?: { name: string; path: string; dir: boolean; size?: number | null; modified?: string | null }[] }): FootageSearch {
+    ...(f.left_out?.length ? { leftOut: f.left_out } : {}),
   const results = (raw.results ?? []).map((e) => ({ name: e.name, path: e.path, dir: !!e.dir, bytes: e.dir ? null : (e.size ?? null), modified: e.modified ?? null }));
   return { total: raw.total ?? results.length, results };
 }

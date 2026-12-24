@@ -359,6 +359,8 @@ export interface FtpEntry {
   name: string;
   dir: boolean;
   bytes: number | null;
+  /** Names of files the desk took off the story; the files stay on the drive */
+  leftOut?: string[];
   modified: string | null;
 }
 

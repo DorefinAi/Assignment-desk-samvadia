@@ -79,6 +79,8 @@ export interface DeskContextValue {
   saveSender: (input: SaveSenderInput) => Promise<string | null>;
   /** The files that stay out of a story (all of them; the others go with it). Resolves to an error, or null when done. */
   leaveOut: (itemId: string, fileIds: string[]) => Promise<string | null>;
+  /** The files of this footage folder that stay out of the story; nothing on the drive changes */
+  leaveOutFootage: (itemId: string, path: string, names: string[]) => Promise<string | null>;
   updateDraft: (id: string, patch: Partial<StoryDraft>) => void;
   resetSlug: (id: string) => void;
   /** Build the slug of a story that has a reporter but no slug yet (rules + trained model); the editor asks once on open */

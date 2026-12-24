@@ -1285,6 +1285,15 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
   }, [reporters, fail]);
 
   const saveSender = useCallback(async ({ itemId, reporterId, name, districtCode }: SaveSenderInput): Promise<string | null> => {
+  const leaveOutFootage = useCallback(async (id: string, path: string, names: string[]): Promise<string | null> => {
+    try {
+      merge(itemOf(await api<{ item: ApiItem }>(`/desk/items/${id}/footage/left-out`, { method: "PUT", body: { path, names } })));
+      return null;
+    } catch (err) {
+      return err instanceof Error ? err.message : "Could not save. Try again.";
+    }
+  }, [merge]);
+
     let saved: { reporter: ApiReporter; stories: number };
     try {
       saved = await api("/desk/reporters/sender", { method: "POST", body: { item_id: itemId, district_code: districtCode || null, ...(reporterId ? { reporter_id: reporterId } : { name: name.trim(), slug_code: reporterCode(name, reporters) }) } });
@@ -1412,8 +1421,9 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       createStory,
       announce,
     }),
-    [hasCamera, leaveOut, saveSender, cameraVideosNew, footageOf, shownItems, folders, feed, runs, reviewer, role, access, users, reporters, notice, setNotice, setUserRole, refresh, updateDraft, readStory, saveStory, ensureReporter, resetSlug, generateSlug, setReporter, setTags, tagChoices, eventChoices, tagsUi, approve, mergeStories, unmergeStory, districtFlags, setDistrict, districtChoices, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, filters, setFilters, kindCounts, historyLoading, listFor, historyProblem, listError, storiesAllowed, districts, recheckFootage, setFootage, browseFtp, searchFootage, searchFootageNew, cameraLook, cameraVideos, setCamera, createStory, announce, markRead, markUnread]
+    [hasCamera, leaveOut, leaveOutFootage, saveSender, cameraVideosNew, footageOf, shownItems, folders, feed, runs, reviewer, role, access, users, reporters, notice, setNotice, setUserRole, refresh, updateDraft, readStory, saveStory, ensureReporter, resetSlug, generateSlug, setReporter, setTags, tagChoices, eventChoices, tagsUi, approve, mergeStories, unmergeStory, districtFlags, setDistrict, districtChoices, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, filters, setFilters, kindCounts, historyLoading, listFor, historyProblem, listError, storiesAllowed, districts, recheckFootage, setFootage, browseFtp, searchFootage, searchFootageNew, cameraLook, cameraVideos, setCamera, createStory, announce, markRead, markUnread]
   );
 
   return <DeskContext.Provider value={value}>{children}</DeskContext.Provider>;
 }
+      leaveOutFootage,

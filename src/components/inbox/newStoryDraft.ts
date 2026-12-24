@@ -1,4 +1,4 @@
-import { Attachment, CameraVideo, IntakeItem, Priority, StoryDraft } from "@/types/desk";
+import { Attachment, CameraVideo, Footage, IntakeItem, Priority, StoryDraft } from "@/types/desk";
 import { headlineFromStory, storyEdit } from "@/lib/storyEntry";
 import { keepEdits, proposedStory, sameStory, storedDraft } from "./selectionReview";
 
@@ -18,6 +18,10 @@ export interface NewStoryDraftState {
   leftOut?: Record<string, boolean>;
   /** Paths of drive 19 videos that came with a message and were taken off here */
   cameraOff?: string[];
+  /** Files of a footage folder taken off here (true) or put back (false), by full path. The drive is never changed */
+  footageOff?: Record<string, boolean>;
+  /** A place's folder inside the district it was picked for: another district has other places */
+  place?: { district: string; folder: string };
 }
 
 export type EditedField = "slug" | "story" | "reporter" | "visualType" | "location" | "category" | "priority" | "footagePath";
@@ -117,6 +121,7 @@ export function refill(draft: NewStoryDraftState, was: IntakeItem[], next: Intak
       slug: own("slug", "slug"), story: merged.draft.story, reporterId: own("reporter", "reporterId"), newName: draft.newName,
       visualType: own("visualType", "visualType"), location: own("location", "location"), category: own("category", "category"),
       priority: own("priority", "priority"), footagePath: own("footagePath", "footagePath"), camera: draft.camera, leftOut: draft.leftOut, cameraOff: draft.cameraOff,
+      footageOff: draft.footageOff, place: draft.place,
     },
   };
 }
@@ -134,6 +139,23 @@ export function filesToLeaveOut(draft: Pick<NewStoryDraftState, "leftOut">, item
   return differs ? item.attachments.filter((file) => isLeftOut(draft, file)).map((file) => file.id) : null;
 }
 
+const inFolder = (path: string, name: string) => `${path.replace(/\/+$/, "")}/${name}`;
+export const isFootageOff = (draft: Pick<NewStoryDraftState, "footageOff">, footage: Pick<Footage, "path" | "leftOut">, name: string) =>
+  draft.footageOff?.[inFolder(footage.path ?? "", name)] ?? !!footage.leftOut?.includes(name);
+
+/** The names in the story's footage folder that stay out of it, when that is not what Samvadia has yet; null when it is */
+export function footageToLeaveOut(draft: Pick<NewStoryDraftState, "footageOff">, footage: Pick<Footage, "path" | "leftOut"> | null | undefined): string[] | null {
+  if (!footage?.path) return null;
+  const had = footage.leftOut ?? [];
+  const start = inFolder(footage.path, "");
+  const names = new Set(had);
+  for (const [path, off] of Object.entries(draft.footageOff ?? {})) {
+    if (!path.startsWith(start)) continue;
+    if (off) names.add(path.slice(start.length)); else names.delete(path.slice(start.length));
+  }
+  return names.size === had.length && had.every((name) => names.has(name)) ? null : [...names].sort();
+}
+
 /** Drive 19 videos on the story that the desk took off here */
 export const cameraToTakeOff = (draft: Pick<NewStoryDraftState, "cameraOff">, item: Pick<IntakeItem, "camera">): string[] =>
   (item.camera ?? []).map((link) => link.path).filter((path) => draft.cameraOff?.includes(path));
@@ -145,7 +167,7 @@ export function onlyTyped(draft: NewStoryDraftState, edited: ReadonlySet<EditedF
     slug: keep("slug", "slug"), story: keep("story", "story"), reporterId: keep("reporter", "reporterId"), newName: draft.newName,
     visualType: keep("visualType", "visualType"), location: keep("location", "location"), category: keep("category", "category"),
     priority: keep("priority", "priority"), footagePath: keep("footagePath", "footagePath"), camera: draft.camera,
-    leftOut: draft.leftOut, cameraOff: draft.cameraOff,
+    leftOut: draft.leftOut, cameraOff: draft.cameraOff, footageOff: draft.footageOff, place: draft.place,
   };
 }
 

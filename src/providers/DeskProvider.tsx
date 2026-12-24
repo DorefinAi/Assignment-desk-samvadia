@@ -430,6 +430,7 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
       ensureReporter,
       saveSender: async () => "Saving a reporter needs the backend.",
       leaveOut: async () => "This needs the backend.",
+      leaveOutFootage: async () => "This needs the backend.",
       readStory: async (id) => {
         const item = itemsNow.current.find((i) => i.id === id);
         if (!item) throw new Error("This story is no longer in the list.");
