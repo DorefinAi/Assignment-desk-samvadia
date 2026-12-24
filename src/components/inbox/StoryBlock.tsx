@@ -1,7 +1,7 @@
 "use client";
 
 
-// One story inside a reporter's chat: drag it (or press Add) into New story; right-click to Reject.
+// One story inside a reporter's chat: drag it (or press Add) into New story; Reject is a button on it; right-click also has Un-merge.
 import React, { memo, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, ListItemIcon, ListItemText, Menu, MenuItem, Typography } from "@mui/material";
@@ -10,6 +10,7 @@ import { useDesk } from "@/providers/DeskProvider";
 import { useCan } from "@/hooks/useCan";
 import { IntakeItem } from "@/types/desk";
 import { slugError } from "@/lib/slug";
+import { MONO } from "@/components/common/shared";
 import ThreadView from "./ThreadView";
 import { incomingCount } from "./threadModel";
 
@@ -95,6 +96,9 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
   };
   const status = storyStatus(item);
 
+  const approved = item.stage === "filing" || item.stage === "filed" || item.stage === "published";
+  // The reporter's own slug, or the one generated (or merged) since
+  const slug = item.draft.slug || item.reporterSlug || "";
 
   // Showing the story marks it read for this user, and so does a new message arriving while it shows and the
   // tab is visible. "Mark as unread" only changes the count, never what arrived, so its badge stays. The
@@ -197,13 +201,12 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
       }}
       // Focus can be put here (after a merge), never reached with Tab
       tabIndex={-1}
-      sx={{ "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: 2 },  flex: 1, minWidth: 0, flexShrink: 0, display: "flex", flexDirection: "column", borderRadius: "12px", backgroundColor: c.bubble, border: "1px solid", borderColor: c.line, boxShadow: cardShadow, overflow: "hidden", cursor: available ? "grab" : "default", "& > * + *": { borderTop: "1px solid", borderColor: c.line } }}
+      sx={{ "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: 2 },  flex: 1, minWidth: 0, flexShrink: 0, display: "flex", flexDirection: "column", borderRadius: "12px", backgroundColor: c.bubble, border: approved ? "2px solid" : "1px solid", borderColor: approved ? "success.main" : c.line, boxShadow: cardShadow, overflow: "hidden", cursor: available ? "grab" : "default", "& > * + *": { borderTop: "1px solid", borderColor: c.line } }}
     >
-      {/* Stage at the top. The slug shows only in New story, once the message is dropped there. */}
+      {/* Stage at the top, then the slug when there is one (owner, 24 Dec 2026) */}
       <Box sx={{ px: 1.75, pt: 1, pb: 0.75 }}>
         <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}>
           {mergedCount > 0 && <Typography sx={{ fontSize: "0.75rem", color: c.meta }}>Merged · {mergedCount + 1} stories</Typography>}
-          {canUnmerge && <Button variant="outlined" size="small" onClick={() => setUnmerging(true)} disabled={acting} aria-haspopup="dialog" startIcon={<Split size={13} />} sx={quiet}>Un-merge</Button>}
           <Typography component="span" sx={{ flexShrink: 0, ml: "auto", fontSize: "0.6875rem", fontWeight: 600, color: item.stage === "new" ? "#C2410C" : item.stage === "published" ? "success.main" : item.stage === "rejected" ? "error.main" : "text.primary" }}>
             {busy && <CircularProgress size={9} color="inherit" sx={{ mr: 0.5, verticalAlign: "-1px" }} />}
             {status}
@@ -217,6 +220,7 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
         <ThreadView item={item} onRetry={onRetry} viewerContainer={viewerContainer} highlight={highlight} flat />
       </Box>
       {/* A message that is only photos or videos carries its own visuals: no FTP footage row */}
+        {slug && <Typography sx={{ mt: 0.25, fontFamily: MONO, fontSize: "0.8125rem", fontWeight: 700, overflowWrap: "anywhere" }}><Box component="span" sx={{ fontFamily: "inherit", fontWeight: 400, color: c.meta }}>Slug </Box>{slug}</Typography>}
       {item.footage && !mediaOnly && <FootagePanel flat compact item={item} footage={item.footage} meta={c.meta}
         onRecheck={canReview ? () => desk.recheckFootage(item.id) : undefined}
         onPick={canPickFootage ? () => setPicking(true) : undefined} viewerContainer={viewerContainer} />}
@@ -259,8 +263,9 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
         )}
       </Box>}
 
-      {available && newStory && <Box sx={{ display: "flex", justifyContent: "flex-end", px: 1.5, py: 0.75 }}>
-        <Button variant="outlined" size="small" onClick={() => newStory.add(item.id)} startIcon={<Plus size={13} />} sx={quiet}>Add to New story</Button>
+      {available && <Box sx={{ display: "flex", justifyContent: "flex-end", gap: 0.75, px: 1.5, py: 0.75 }}>
+        <Button variant="outlined" size="small" color="error" disabled={rejectBusy} aria-haspopup="dialog" onClick={() => setRejecting(true)} startIcon={<XCircle size={13} />} sx={{ ...small, backgroundColor: c.bubble }}>Reject</Button>
+        {newStory && <Button variant="outlined" size="small" onClick={() => newStory.add(item.id)} startIcon={<Plus size={13} />} sx={quiet}>Add to New story</Button>}
       </Box>}
 
       {picking && <FtpPickerDialog item={item} onClose={() => setPicking(false)} />}
@@ -298,4 +303,8 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
   );
 }
 
+      {canUnmerge && <MenuItem disabled={acting} onClick={() => { setMenu(null); setUnmerging(true); }}>
+        <ListItemIcon><Split size={16} /></ListItemIcon>
+        <ListItemText>Un-merge</ListItemText>
+      </MenuItem>}
 export default memo(StoryBlock);
