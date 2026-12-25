@@ -1271,12 +1271,15 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
   const setCamera = useCallback(async (id: string, path: string, on: boolean): Promise<string | null> => {
     try {
       const res = await api<{ item: ApiItem }>(`/desk/items/${id}/camera${on ? "" : "/remove"}`, { method: "POST", body: { path } });
-      merge(itemOf(res));
+      const now = itemOf(res);
+      merge(now);
+      // A story already sent: Samvadia sent Octopus an update with the video's path (owner, 26 Dec 2026)
+      if (now.review_state === "approved") setNotice(`Octopus has the update: UPDATE ${now.slug}.`, "success");
       return null;
     } catch (err) {
       return err instanceof Error ? err.message : "Could not save. Try again.";
     }
-  }, [merge]);
+  }, [merge, setNotice]);
 
   const leaveOut = useCallback(async (id: string, fileIds: string[]): Promise<string | null> => {
     try {
