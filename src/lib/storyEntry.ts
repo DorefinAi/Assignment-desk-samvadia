@@ -19,11 +19,13 @@ export const VISUAL_TYPES = [
 export type VisualType = (typeof VISUAL_TYPES)[number]["value"];
 
 export const HEADLINE_MAX = 160;
-export const STORY_MAX = 20000;
+export const STORY_MAX = 40000;
 
 /** Samvadia still stores a headline separately; the desk derives it from the first Story line. */
 export function headlineFromStory(text: string): string {
-  const line = text.split(/\r?\n/).find((part) => part.trim())?.trim() ?? "";
+  const lines = text.split(/\r?\n/).filter((part) => part.trim());
+  // "-----" or "***" above the story is not its headline
+  const line = (lines.find((part) => /[\p{L}\p{N}]/u.test(part)) ?? lines[0] ?? "").trim();
   if (line.length <= HEADLINE_MAX) return line;
   // Never cut an emoji in half: half of one cannot be saved
   const shortened = line.slice(0, HEADLINE_MAX).replace(/[\uD800-\uDBFF]$/, "");
@@ -53,6 +55,12 @@ export function reporterCode(name: string, reporters: Pick<ReporterOption, "slug
     const candidate = `${base.slice(0, 16 - suffix.length)}${suffix}`;
     if (!taken.has(candidate)) return candidate;
   }
+}
+
+/** Why the story is too long to send, null when it is not. It is never cut (owner, 25 Dec 2026) */
+export function storyTooLong(text: string): string | null {
+  const over = text.length - STORY_MAX;
+  return over > 0 ? `The story is ${over.toLocaleString("en-IN")} ${over === 1 ? "character" : "characters"} over the limit of ${STORY_MAX.toLocaleString("en-IN")}. Nothing was cut; shorten it to send.` : null;
 }
 
 export function storyEntryProblem(visualType: string): string | null {

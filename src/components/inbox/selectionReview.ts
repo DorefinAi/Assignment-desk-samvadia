@@ -1,7 +1,7 @@
 import { IntakeItem, mergeBlock, StoryDraft } from "@/types/desk";
 import { MERGE_MAX } from "@/lib/apiItems";
 import { DeskContextValue } from "@/providers/deskContext";
-import { HEADLINE_MAX, headlineFromStory, STORY_MAX } from "@/lib/storyEntry";
+import { HEADLINE_MAX, headlineFromStory, storyTooLong } from "@/lib/storyEntry";
 
 export function selectionProblem(items: IntakeItem[]): string | null {
   if (!items.length) return "Select messages to review.";
@@ -79,8 +79,7 @@ export function draftProblem(draft: StoryDraft, reporterId: string, name: string
   if (!draft.headline.trim()) return "Add a headline.";
   if (!draft.body.trim()) return "Add story text.";
   if (draft.headline.length > HEADLINE_MAX) return `Keep the headline within ${HEADLINE_MAX} characters.`;
-  if (draft.body.length > STORY_MAX) return "Keep the story within 20,000 characters.";
-  return null;
+  return storyTooLong(draft.body);
 }
 
 /** One after another, with a single list reload after the last. The ones that fail stay selected. */
