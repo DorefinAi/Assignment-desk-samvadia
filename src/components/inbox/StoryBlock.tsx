@@ -3,6 +3,8 @@
 
 // One story inside a reporter's chat: drag it (or press Add) into New story; Reject is a button on a card with news text; right-click also has Un-merge.
 import React, { memo, useEffect, useRef, useState } from "react";
+import { istStamp } from "@/lib/ist";
+import { withoutEmoji } from "@/lib/storyText";
 import Link from "next/link";
 import { Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, ListItemIcon, ListItemText, Menu, MenuItem, Typography } from "@mui/material";
 import { ChevronDown, FolderSearch, FolderTree, Plus, Rss, Split, Undo2, XCircle } from "lucide-react";
@@ -324,7 +326,7 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
         <ListItemText>Un-merge</ListItemText>
       </MenuItem>}
     </Menu>
-    {rejecting && <RejectDialog inDraft={inKeptDraft(desk.reviewer, item.id)} headline={item.draft.slug || item.draft.headline || item.id} withTags={desk.tagsUi && !!item.brainTags && !item.brainTags.complete} busy={rejectBusy} onClose={() => !rejectBusy && setRejecting(false)} onReject={doReject} />}
+    {rejecting && <RejectDialog inDraft={inKeptDraft(desk.reviewer, item.id)} headline={item.draft.slug || withoutEmoji(item.draft.headline).trim() || `A message from ${item.sender.name || item.sender.contact || "an unknown sender"}, ${istStamp(Date.parse(item.receivedAt))}`} withTags={desk.tagsUi && !!item.brainTags && !item.brainTags.complete} busy={rejectBusy} onClose={() => !rejectBusy && setRejecting(false)} onReject={doReject} />}
     </>
   );
 }
