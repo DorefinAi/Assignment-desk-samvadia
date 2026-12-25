@@ -93,6 +93,17 @@ export interface ThreadMessage {
   deliveryStatus?: DeliveryStatus | null;
   /** When that delivery state was reached */
   deliveryStatusAt?: string | null;
+  /** The message this one answers; null: no reply */
+  replyTo?: QuotedMessage | null;
+}
+
+/** The message a reply answers, shown above it. `found` false: Samvadia does not have it */
+export interface QuotedMessage {
+  found: boolean;
+  text: string;
+  kind: string | null;
+  fromNewsroom: boolean;
+  senderContact: string;
 }
 
 export type DeliveryStatus = "sent" | "delivered" | "read" | "failed";

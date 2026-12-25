@@ -127,6 +127,8 @@ export interface ApiMessage {
   /** Only on "out" messages */
   delivery_status?: DeliveryStatus | null;
   delivery_status_at?: string | null;
+  /** The message this one answers: {} when Samvadia does not have it, null when it is no reply */
+  reply_to?: { text?: string; kind?: string | null; direction?: string; sender_contact?: string | null } | null;
 }
 
 export interface ApiItem {
@@ -492,6 +494,7 @@ function toMessage(m: ApiMessage, item: ApiItem): ThreadMessage {
     // An unknown value from a newer backend shows no ticks rather than wrong ones
     deliveryStatus: m.delivery_status && DELIVERY_STATUSES.includes(m.delivery_status) ? m.delivery_status : null,
     deliveryStatusAt: m.delivery_status_at || null,
+    replyTo: m.reply_to ? { found: typeof m.reply_to.text === "string", text: m.reply_to.text ?? "", kind: m.reply_to.kind ?? null, fromNewsroom: m.reply_to.direction === "out", senderContact: m.reply_to.sender_contact ?? "" } : null,
   };
 }
 

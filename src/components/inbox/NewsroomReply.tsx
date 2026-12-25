@@ -10,6 +10,7 @@ import RichText from "./RichText";
 import { ChatColors, useChatColors } from "./chatTheme";
 import { Stamp } from "./MessageTime";
 import ChangeNote from "./ChangeNote";
+import QuotedLine from "./QuotedLine";
 
 const shadow = "0 1px 0.5px rgba(11, 20, 26, 0.13)";
 const TEXT = { fontSize: "0.90625rem", lineHeight: 1.6, display: "flow-root" } as const;
@@ -55,6 +56,7 @@ export default React.memo(function NewsroomReply({ messages, highlight = "" }: P
               Newsroom
             </Typography>
           )}
+          <QuotedLine message={m} c={c} />
           <Typography component="div" sx={{ ...TEXT, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
             <RichText text={(m.bodyText || m.text).trim()} highlight={highlight} />
             <Stamp message={m} at={m.receivedAt} c={c} />

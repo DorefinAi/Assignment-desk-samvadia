@@ -13,6 +13,7 @@ import { Attachment, DeskEvent, IntakeItem } from "@/types/desk";
 import { Stamp, TimeLine, timeLineSx } from "./MessageTime";
 import { Album, FileRows } from "./MediaGrid";
 import ChangeNote from "./ChangeNote";
+import QuotedLine from "./QuotedLine";
 import MediaViewer, { ViewerEntry } from "./MediaViewer";
 import { ChatColors, useChatColors } from "./chatTheme";
 import { SOURCE_META } from "@/components/common/shared";
@@ -44,6 +45,8 @@ const DeskEventLine = React.memo(function DeskEventLine({ event, c }: { event: D
 
 /** Inside a story card the messages sit flat in the card instead of in their own bubbles */
 const Flat = React.createContext(false);
+/** The name behind a number or address in this story */
+const NameOf = React.createContext<(contact: string) => string>((contact) => contact);
 
 const bubbleSx = (c: ChatColors, first: boolean, flat = false) => flat ? { position: "relative", width: "100%", color: "text.primary" } : ({
   position: "relative",
@@ -63,6 +66,7 @@ const bubbleSx = (c: ChatColors, first: boolean, flat = false) => flat ? { posit
 function TextBubble({ block, first, onRetry, highlight, c }: { block: TextBlock; first: boolean; onRetry?: (id: string) => void; highlight: string; c: ChatColors }) {
   const [full, setFull] = useState(false);
   const flat = useContext(Flat);
+  const nameOf = useContext(NameOf);
   const { message, files, subjectChange } = block;
   const quoted = message.text.trim() !== "" && message.text.trim() !== message.bodyText.trim();
   const text = (full ? message.text : message.bodyText).trim();
@@ -78,6 +82,7 @@ function TextBubble({ block, first, onRetry, highlight, c }: { block: TextBlock;
           </Box>
         </Box>
       )}
+      <QuotedLine message={message} name={nameOf} c={c} />
       {text !== "" && <CopyTextButton text={text} sx={{ position: "absolute", top: 2, right: 2, zIndex: 1 }} />}
       {text !== "" && (
         <Typography component="div" sx={{ ...TEXT, whiteSpace: "pre-wrap", overflowWrap: "anywhere", pr: 3.5 }}>
@@ -120,9 +125,11 @@ function fileOf(block: AlbumBlock, messageId: string): string {
 
 function AlbumBubble({ block, first, onOpen, onRetry, highlight, c }: { block: AlbumBlock; first: boolean; onOpen: (file: Attachment) => void; onRetry?: (id: string) => void; highlight: string; c: ChatColors }) {
   const flat = useContext(Flat);
+  const nameOf = useContext(NameOf);
   const deleted = useMemo(() => new Set(block.messages.filter((m) => m.deletedAt).map((m) => m.id)), [block]);
   return (
     <Box sx={{ ...bubbleSx(c, first, flat), p: "3px" }}>
+      {block.messages.filter((m) => m.replyTo).map((m) => <Box key={m.id} sx={{ px: 0.75, pt: 0.5 }}><QuotedLine message={m} name={nameOf} c={c} /></Box>)}
       {block.files.length > 0 && (
         <Box sx={{ mb: "3px" }}>
           <FileRows files={block.files} onRetry={onRetry} />
@@ -223,7 +230,7 @@ export default function ThreadView({ item, onRetry, viewerContainer, highlight =
   const onClose = useCallback(() => setOpen(null), []);
 
   return (
-    <Flat.Provider value={flat}>
+    <Flat.Provider value={flat}><NameOf.Provider value={nameOf}>
       {thread.rows.map((row) =>
         row.type === "day" ? (flat ? null : (
           <Typography key={`day-${row.key}`} component="p" sx={{ alignSelf: "center", m: 0, px: 1.25, py: 0.5, borderRadius: "7px", backgroundColor: c.dateTag, color: c.dateTagText, fontSize: "0.71875rem", fontWeight: 500, letterSpacing: "0.02em", textTransform: "uppercase", boxShadow: shadow }}>
@@ -236,6 +243,6 @@ export default function ThreadView({ item, onRetry, viewerContainer, highlight =
         )
       )}
       <MediaViewer entries={entries} index={open} onIndex={setOpen} onClose={onClose} container={viewerContainer} />
-    </Flat.Provider>
+    </NameOf.Provider></Flat.Provider>
   );
 }
