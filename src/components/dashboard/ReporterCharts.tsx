@@ -14,7 +14,7 @@ type ChartSource = Exclude<Source, "portal" | "desk">;
 const SOURCES: ChartSource[] = ["whatsapp", "outlook"];
 const APPROVED = new Set(["filing", "filed", "published"]);
 
-export const isReporter = (item: IntakeItem) => item.sender.role === "Reporter" || item.sender.role === "Stringer";
+export const isReporter = (item: IntakeItem) => item.sender.role === "Reporter" || !!item.reporterId || item.sender.role === "Stringer";
 
 /** "1st India Reporters · Jodhpur" -> "Jodhpur" */
 const cityOf = (item: IntakeItem) => item.chat?.split("·").pop()?.trim();

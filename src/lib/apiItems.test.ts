@@ -138,3 +138,17 @@ test("Taken in shows only for a reporter's message taken in more than a minute a
   // The newsroom's replies show ticks, never a taken-in time
   assert.equal(takenInLate({ direction: "out", receivedAt: sent, takenInAt: "2026-12-18T10:07:00Z" }), null);
 });
+
+test("each story says who sent it, whoever its reporter is, and is the same object while nothing changed", async () => {
+  const { withSenders } = await import("./apiItems");
+  const item = { id: "a", source: "whatsapp", reporterId: "anil", senderShown: "Muk", sender: { name: "Anil", contact: "+91 98000 00001", role: "Reporter" } } as never;
+  const known = [{ id: "mukesh", name: "Mukesh Rajkumar", contacts: ["919800000001"] }];
+  const done = new WeakMap();
+  const [one] = withSenders([item], known, done);
+  assert.equal(one.sentBy?.id, "mukesh");
+  assert.equal(one.sender.name, "Mukesh Rajkumar");
+  assert.equal(withSenders([item], known, done)[0], one);
+  const [nobody] = withSenders([item], [{ id: "x", name: "X", contacts: [] }], done);
+  assert.equal(nobody.sentBy?.id, null);
+  assert.equal(nobody.sender.name, "Muk");
+});

@@ -15,8 +15,10 @@ export interface SenderGroup {
   sources: Source[];
 }
 
-export const senderKey = (i: IntakeItem) => i.reporterId
-  ? `reporter:${i.reporterId.trim().toLowerCase()}`
+/** The chat a story is in: its sender's, whoever the story's reporter is (owner, 25 Dec 2026) */
+const personOf = (i: IntakeItem) => (i.sentBy ? i.sentBy.id : i.reporterId);
+export const senderKey = (i: IntakeItem) => personOf(i)
+  ? `reporter:${personOf(i)!.trim().toLowerCase()}`
   : `${i.source}:${(i.sender.contact || i.sender.name).trim().toLowerCase()}`;
 
 /** Keep following the open story when a new reporter assignment moves it to that reporter's chat. */

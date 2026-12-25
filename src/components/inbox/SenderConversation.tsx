@@ -37,7 +37,7 @@ export default function SenderConversation({ group, onBack, highlight = "", view
   const mayReview = useCan("intake.review");
   const [saving, setSaving] = useState(false);
   // Nobody in the reporter list has this number or address yet
-  const unsaved = live && mayReview && !group.items.some((item) => item.reporterId) ? group.items.find((item) => item.sender.contact && !item.mergedInto && !reporters.some((r) => r.contacts?.includes(contactKey(item.sender.contact)))) : undefined;
+  const unsaved = live && mayReview && !group.items.some((item) => (item.sentBy ? item.sentBy.id : item.reporterId)) ? group.items.find((item) => item.sender.contact && !item.mergedInto && !reporters.some((r) => r.contacts?.includes(contactKey(item.sender.contact)))) : undefined;
   const stories = useMemo(() => [...group.items].reverse(), [group.items]);
   const timeline = useMemo(() => buildTimeline(stories), [stories]);
 

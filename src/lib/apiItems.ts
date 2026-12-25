@@ -2,6 +2,7 @@
 import { isHelperFile } from "./footageFiles";
 import { API_URL } from "./api";
 import { storyEntryProblem } from "./storyEntry";
+import { contactKey } from "./contacts";
 import { AiSuggestion, Attachment, AttachmentKind, DELIVERY_STATUSES, DeliveryStatus, DeskEvent, District, DownloadState, Footage, FOOTAGE_STATUSES, FootageFile, FootagePreviewState, FootageSearch, FootageStatus, FtpListing, IntakeItem, ITEM_KINDS, ItemKind, KindCounts, ParsedSlug, SendWarning, Priority, ReviewState, Source, Stage, ThreadMessage, BrainTags, CameraLink, CameraMatch, CameraVideo, TagSource, DistrictFlags, DistrictSuggestion, DistrictSuggestionSource, NewStoryInput } from "@/types/desk";
 
 export interface ApiReporter {
@@ -265,6 +266,24 @@ export function districtNeeded(detail: unknown): { message: string; suggestion: 
   return { message: typeof d.message === "string" ? d.message : "Pick a district for this story first.", suggestion: toDistrictSuggestion(d.suggestion ?? null) ?? null };
 }
 
+/** Each story with who sent it: the reporter whose number or address it came from, whoever the story's reporter is. The same
+ *  object comes back while nothing changed, so a card that did not change is not drawn again. */
+export function withSenders(items: IntakeItem[], reporters: { id: string; name: string; contacts?: string[] }[], done: WeakMap<IntakeItem, { by: string; item: IntakeItem }>): IntakeItem[] {
+  if (!reporters.length) return items; // not loaded yet
+  const owners = new Map(reporters.flatMap((r) => (r.contacts ?? []).map((contact) => [contact, r] as const)));
+  return items.map((item) => {
+    if ((item.source !== "whatsapp" && item.source !== "outlook") || !item.sender.contact) return item;
+    const owner = owners.get(contactKey(item.sender.contact)) ?? null;
+    const by = `${owner?.id ?? ""}|${owner?.name ?? ""}`;
+    const had = done.get(item);
+    if (had?.by === by) return had.item;
+    const name = owner?.name ?? item.senderShown ?? item.sender.contact;
+    const next: IntakeItem = { ...item, sentBy: { id: owner?.id ?? null }, sender: { ...item.sender, name, role: owner ? "Reporter" : item.source === "outlook" ? "Press release" : "Unknown sender" } };
+    done.set(item, { by, item: next });
+    return next;
+  });
+}
+
 /** The warnings of a 409 check_first refusal, or null when it is something else */
 export function checkFirst(detail: unknown): SendWarning[] | null {
   if (!detail || typeof detail !== "object" || (detail as { code?: unknown }).code !== "check_first") return null;
@@ -305,6 +324,8 @@ export function toBrainTags(t: ApiBrainTags | null | undefined): BrainTags | und
 export interface ApiItemList {
   items: ApiItem[];
   kind_counts?: Partial<KindCounts> | null;
+  /** Per review state, with the same filters */
+  counts?: Record<string, number> | null;
 }
 
 export function toKindCounts(raw: Partial<KindCounts> | null | undefined): KindCounts | null {
@@ -551,6 +572,7 @@ export function toIntakeItem(item: ApiItem): IntakeItem {
     intakeNote: item.intake_note ?? undefined,
     reporterId: item.reporter?.id,
     reporterName: item.reporter?.name,
+    senderShown: item.sender_name || item.sender_contact || undefined,
     visualType: item.story_type ?? null,
     blind: item.blind,
     reporterSlug: item.reporter_slug ?? null,

@@ -193,6 +193,11 @@ export interface IntakeItem {
   intakeNote?: string;
   /** Backend only: the matched reporter; empty for an unknown sender */
   reporterId?: string;
+  /** Who sent the message, by its number or address in the reporter list (id null: nobody there has it). The reporter of
+   *  the story can be another person; the chat always stays with the sender. Missing: not known, the reporter counts */
+  sentBy?: { id: string | null };
+  /** The name WhatsApp or the mail shows for the sender */
+  senderShown?: string;
   /** The name saved in the reporter list; sender.name is what WhatsApp or the mail shows */
   reporterName?: string;
   /** Backend only: shadow-mode item; the AI suggestions stay hidden for it */

@@ -224,6 +224,7 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
           </Typography>
         </Box>
         {slug && <Typography sx={{ mt: 0.25, fontFamily: MONO, fontSize: "0.8125rem", fontWeight: 700, overflowWrap: "anywhere" }}><Box component="span" sx={{ fontFamily: "inherit", fontWeight: 400, color: c.meta }}>Slug </Box>{slug}</Typography>}
+        {item.sentBy && item.reporterId && item.sentBy.id !== item.reporterId && <Typography sx={{ ...note, mt: 0.25 }}>Reporter of this story: <Box component="span" sx={{ fontWeight: 600, color: "text.primary" }}>{item.reporterName}</Box></Typography>}
         {hint && !warn && <Typography sx={{ ...note, mt: 0.25 }}>{hint}</Typography>}
       </Box>
 

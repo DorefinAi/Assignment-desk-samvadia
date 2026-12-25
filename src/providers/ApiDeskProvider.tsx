@@ -9,7 +9,7 @@
 import React, { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApproveOptions, ApproveOutcome, CameraList, CameraLook, CameraQuery, CreateStoryResult, DEFAULT_FILTERS, NewStoryInput, District, DistrictChoice, DistrictFlags, FeedEntry, FetchRun, Footage, FootageSearch, FootageSearchQuery, FtpFolder, FtpListing, InboxFilters, IntakeItem, KindCounts, MergeOutcome, needsDecision, StoryDraft, TagChoices, TagEdit, TagName, TagSaveResult, EventChoice } from "@/types/desk";
 import { ACCESS_CHANGED, api, API_URL, ApiError, isForbidden } from "@/lib/api";
-import { ApiFootage, ApiCameraVideo, toCameraVideo, ApiDistrict, ApiItem, ApiItemList, ApiMergeReply, ApiReporter, ApiUnmergeReply, checkFirst, districtNeeded, itemOf, keepDetail, listTime, MERGE_MAX, mergeRefusal, createStoryItem, rejectBody, toDistrict, toDistrictFlags, toFootage, toFootageSearch, toFtpListing, toIntakeItem, toKindCounts } from "@/lib/apiItems";
+import { ApiFootage, ApiCameraVideo, toCameraVideo, ApiDistrict, ApiItem, ApiItemList, ApiMergeReply, ApiReporter, ApiUnmergeReply, checkFirst, withSenders, districtNeeded, itemOf, keepDetail, listTime, MERGE_MAX, mergeRefusal, createStoryItem, rejectBody, toDistrict, toDistrictFlags, toFootage, toFootageSearch, toFtpListing, toIntakeItem, toKindCounts } from "@/lib/apiItems";
 import { matchesFilters, rangeWindow, toIstIso } from "@/lib/ist";
 import { dayOf } from "@/lib/slug";
 import { Access, can, canLoadStories, isRole, Role } from "@/lib/rbac";
@@ -512,7 +512,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       deskView ? api<{ districts: ApiDistrict[] }>("/desk/districts") : Promise.reject(),
     ]);
     if (dist.status === "fulfilled" && Array.isArray(dist.value?.districts)) setDistricts(dist.value.districts.map(toDistrict).filter((d): d is District => d !== null));
-    if (rep.status === "fulfilled") setReporters(rep.value.reporters.map((r) => ({ id: r.id, name: r.name, cityCode: r.district_code || r.city_code, subDistrict: r.sub_district ?? "", slugCode: r.slug_code })));
+    if (rep.status === "fulfilled") setReporters(rep.value.reporters.map((r) => ({ ...reporterOption(toReporter(r)), cityCode: r.district_code || r.city_code })));
     if (fetched.status === "fulfilled") setRuns(fetched.value.runs.map((r) => ({ ...r, id: String(r.id) })));
     if (people.status === "fulfilled") setUsers(people.value.users.filter((u) => isRole(u.role)).map((u) => ({ id: u.id, name: u.name, username: u.username, role: u.role as Role })));
   }, [reportersAllowed, deskView, usersAllowed]);
@@ -1029,8 +1029,8 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
   const takeCopy = useCallback((reply: ApiItem): StoryCopy => {
     if (rawRef.current[reply.id]) merge(reply);
     else if (!isMergedRow(reply)) setVersion(reply.id, reply.version);
-    return { item: toIntakeItem(reply), version: reply.version };
-  }, [merge]);
+    return { item: withSenders([toIntakeItem(reply)], reporters, new WeakMap())[0], version: reply.version };
+  }, [merge, reporters]);
   const readStory = useCallback(
     (id: string): Promise<StoryCopy> => queued(id, async () => {
       if (await flush(id) !== "ok") throw new Error("An earlier edit of this story was not saved. Check it, then try again.");
@@ -1388,7 +1388,24 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
   }, [load, fail]);
 
   // A list loaded before access changed stays out of sight once the story list is no longer theirs
-  const shownItems = storiesAllowed ? items : NO_ITEMS;
+  // Each story with who sent it: chats are kept by the sender, whoever the story's reporter is
+  const [senders] = useState(() => new WeakMap<IntakeItem, { by: string; item: IntakeItem }>());
+  const sentItems = useMemo(() => withSenders(items, reporters, senders), [items, reporters, senders]);
+  const shownItems = storiesAllowed ? sentItems : NO_ITEMS;
+
+  // The number on Intake in the top bar is today's, whatever the filters show. Without filters the list says it itself
+  const [toReview, setToReview] = useState<number | null>(null);
+  const plainList = filters.range === "today" && filters.kind === "story" && !filters.district;
+  useEffect(() => {
+    if (plainList || !storiesAllowed) return;
+    let current = true;
+    const ask = () => api<ApiItemList>(`/desk/items?${itemsQuery({ ...DEFAULT_FILTERS, range: "today" }, false).replace(/limit=\d+/, "limit=1")}`).then((res) => {
+      if (current && res.counts) setToReview((res.counts.pending ?? 0) + (res.counts.held ?? 0));
+    }).catch(() => undefined); // the number stays as it was
+    void ask();
+    const timer = window.setInterval(() => void ask(), POLL_MS);
+    return () => { current = false; window.clearInterval(timer); setToReview(null); };
+  }, [plainList, storiesAllowed]);
 
   // Folders and feed entries, as the FTP and RSS pages expect them, from the items themselves
   const folders = useMemo<FtpFolder[]>(
