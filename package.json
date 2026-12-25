@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --import ./scripts/test-hooks.mjs --test src/lib/storyEntry.test.ts src/lib/apiItems.test.ts src/lib/uploads.test.ts src/lib/slug.test.ts src/components/inbox/selectionReview.test.ts src/components/inbox/newStoryDraft.test.ts src/components/inbox/senderGroups.test.ts src/components/inbox/saveFolder.test.ts src/components/inbox/cameraMeta.test.ts src/lib/footageFiles.test.ts src/components/inbox/changedAfter.test.ts"
+    "test": "node --import ./scripts/test-hooks.mjs --test src/lib/storyEntry.test.ts src/lib/apiItems.test.ts src/lib/uploads.test.ts src/lib/slug.test.ts src/lib/storyText.test.ts src/lib/reporterNames.test.ts src/components/inbox/selectionReview.test.ts src/components/inbox/newStoryDraft.test.ts src/components/inbox/senderGroups.test.ts src/components/inbox/saveFolder.test.ts src/components/inbox/cameraMeta.test.ts src/lib/footageFiles.test.ts src/components/inbox/changedAfter.test.ts"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",
