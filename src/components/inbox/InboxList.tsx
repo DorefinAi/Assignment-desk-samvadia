@@ -206,7 +206,8 @@ export default function InboxList({ items, tab, source, query, selectedKey, onSe
   const now = useNow(30000);
   const { filters, setFilters, markRead, markUnread, historyLoading, historyProblem, listError } = useDesk();
   const { districts } = useDesk();
-  const filtered = filters.range !== "today" || filters.kind !== "story" || !!filters.district;
+  // The day picked is not a filter: Clear filters keeps it (owner, 26 Dec 2026)
+  const filtered = filters.kind !== "story" || !!filters.district;
   /** The filters in words, for a list they left empty */
   const using = [source !== "all" && SOURCE_META[source].label, filters.kind !== "story" && KIND_LABEL[filters.kind], filters.district && (districts.find((d) => d.code === filters.district)?.name ?? filters.district), filters.range !== "today" && rangeLabel(filters)].filter(Boolean).join(", ");
   const [menu, setMenu] = useState<MenuAt | null>(null);
@@ -265,7 +266,7 @@ export default function InboxList({ items, tab, source, query, selectedKey, onSe
             hint={q ? (using ? `Filters on: ${using}. Clear them, or try the sender's name.` : "Try the sender's name or a word from the message.") : filtered || using ? `Filters on: ${using}. Clear them to see more.` : tab === "review" ? "New WhatsApp messages and emails show up here." : "Stories move here once they are reviewed."}
             action={
               filtered ? (
-                <Button variant="outlined" onClick={() => setFilters({ range: "today", customFrom: "", customTo: "", kind: "story", district: null })} sx={{ borderColor: "divider", color: "text.primary" }}>
+                <Button variant="outlined" onClick={() => setFilters({ kind: "story", district: null })} sx={{ borderColor: "divider", color: "text.primary" }}>
                   Clear filters
                 </Button>
               ) : undefined

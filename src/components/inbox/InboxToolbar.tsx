@@ -97,7 +97,7 @@ function OtherFilters() {
         <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
           <InboxFilterBar stacked />
           {activeFilters > 0 && (
-            <Box component="button" onClick={() => setFilters({ range: "today", customFrom: "", customTo: "", district: null, kind: "story" })} sx={{ alignSelf: "flex-start", border: 0, background: "none", p: 0.5, fontFamily: "inherit", fontSize: "0.75rem", fontWeight: 600, color: "text.secondary", cursor: "pointer", textDecoration: "underline" }}>
+            <Box component="button" onClick={() => setFilters({ district: null, kind: "story" })} sx={{ alignSelf: "flex-start", border: 0, background: "none", p: 0.5, fontFamily: "inherit", fontSize: "0.75rem", fontWeight: 600, color: "text.secondary", cursor: "pointer", textDecoration: "underline" }}>
               Clear filters
             </Box>
           )}
