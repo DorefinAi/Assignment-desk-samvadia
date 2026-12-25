@@ -26,3 +26,9 @@ test("over 40,000 characters: how many over, nothing cut", () => {
   assert.match(storyTooLong("x".repeat(40459)) ?? "", /459 characters over/);
   assert.equal(typeof storyEntryProblem, "function");
 });
+
+test("WhatsApp's bold and strike marks go; a sum, a separator and a slug's _ stay (owner, 26 Dec 2026)", () => {
+  assert.equal(withoutEmoji("*🙏 Cordial Invitation 🙏*"), "Cordial Invitation");
+  assert.equal(withoutEmoji("*जयपुर* में ~पुराना~ बयान"), "जयपुर में पुराना बयान");
+  assert.equal(withoutEmoji("5*3=15\n* * *\n251226_JPR_X_AV_RAM"), "5*3=15\n* * *\n251226_JPR_X_AV_RAM");
+});
