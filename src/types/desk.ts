@@ -275,7 +275,7 @@ export interface ApproveOptions { place?: string | null; confirmed?: string[];
 
 /** How an approve went: done, refused because the story needs a district first (409 district_needed), or failed
  *  (the desk notice says why) */
-export type ApproveOutcome = { status: "done" } | { status: "district_needed"; message: string; suggestion: DistrictSuggestion | null } | { status: "check_first"; problems: SendWarning[] } | { status: "failed" };
+export type ApproveOutcome = { status: "done" } | { status: "district_needed"; message: string; suggestion: DistrictSuggestion | null } | { status: "check_first"; problems: SendWarning[] } | { status: "failed"; /** Why Samvadia refused it */ message?: string };
 
 /** Who set a tag: code (rule), the model (ai), or the desk, which changed or confirmed it (human) */
 export type TagSource = "rule" | "ai" | "human" | null;
@@ -354,8 +354,8 @@ export interface District {
   places?: { folder: string; name: string }[];
 }
 
-export type FootageStatus = "not_checked" | "waiting" | "found" | "not_found" | "manual";
-export const FOOTAGE_STATUSES: FootageStatus[] = ["not_checked", "waiting", "found", "not_found", "manual"];
+export type FootageStatus = "not_checked" | "waiting" | "found" | "not_found" | "manual" | "none";
+export const FOOTAGE_STATUSES: FootageStatus[] = ["not_checked", "waiting", "found", "not_found", "manual", "none"];
 
 /** How far the backend has got with a footage file's viewer copy; null on an older backend */
 /** expired: the clip was made but has since been cleared away (only the still is left) */
@@ -540,6 +540,8 @@ export interface NewStoryInput {
   slug: string | null;
   /** A footage folder picked on the newsroom drive */
   footagePath: string | null;
+  /** The story has no footage: it is not looked for */
+  noFootage?: boolean;
 }
 
 export type CreateStoryResult = { ok: true; id: string } | { ok: false; error: string; /** Made, but not finished: carry on with this one */ id?: string };

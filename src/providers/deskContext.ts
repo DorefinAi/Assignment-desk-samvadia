@@ -25,6 +25,8 @@ export interface SaveSenderInput {
   name: string;
   districtCode: string;
   subDistrict: string;
+  /** Saved along with a story being sent: no notice of its own */
+  quiet?: boolean;
 }
 
 export { contactKey } from "@/lib/contacts";
@@ -139,8 +141,9 @@ export interface DeskContextValue {
   districts: District[];
   /** Run the footage matcher now */
   recheckFootage: (id: string) => Promise<void>;
-  /** Set (or clear, with null) the footage folder by hand. Resolves to an error message, or null when saved. */
-  setFootage: (id: string, path: string | null) => Promise<string | null>;
+  /** Set (or clear, with null) the footage folder by hand, or say there is none (it is then not looked for). Resolves to an
+   *  error message, or null when saved. */
+  setFootage: (id: string, path: string | null, none?: boolean) => Promise<string | null>;
   /** Read-only FTP listing for the folder picker */
   browseFtp: (path: string) => Promise<FtpListing>;
   /** Read-only search of one district's folders around the story's dates */

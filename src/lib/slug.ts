@@ -41,6 +41,13 @@ export const normaliseSlug = (raw: string) =>
 /** A slug typed or sent by a reporter, folder-safe: any form will do, its letter case is kept and it is never cut */
 export const cleanSlug = (raw: string) => raw.replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
 
+/** What the desk typed in the Slug field: English letters, numbers and _ only. Spaces and signs become _; letters of
+ *  another script go (`dropped`), and the field says so (owner, 25 Dec 2026) */
+export function typedSlugText(raw: string): { slug: string; dropped: boolean } {
+  const english = raw.replace(/[^\x00-\x7F]/g, "");
+  return { slug: english.replace(/[^A-Za-z0-9_]/g, "_"), dropped: english !== raw };
+}
+
 export const buildSlug = (locationCode: string, keywords: string[]) => normaliseSlug([locationCode, ...keywords.slice(0, 3)].join("_"));
 
 /** Swaps the location prefix when the story is moved, keeping the rest of the slug. */

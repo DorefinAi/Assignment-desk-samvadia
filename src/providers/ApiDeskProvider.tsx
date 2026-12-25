@@ -793,7 +793,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
         if (problems) return { status: "check_first", problems };
         fail(err);
         load().catch(() => undefined);
-        return { status: "failed" };
+        return { status: "failed", message: err instanceof ApiError && (err.status === 409 || err.status === 422) ? err.message : undefined };
       }
     }),
     [queued, flush, merge, load, fail]
@@ -1218,12 +1218,12 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
   );
 
   const setFootage = useCallback(
-    async (id: string, path: string | null): Promise<string | null> => {
+    async (id: string, path: string | null, none = false): Promise<string | null> => {
       let sent: number | undefined;
       try {
         await flush(id);
         sent = versions.current.get(id);
-        const res = await api<ApiItem | { item: ApiItem }>(`/desk/items/${id}/footage`, { method: "PUT", body: { path, version: sent } });
+        const res = await api<ApiItem | { item: ApiItem }>(`/desk/items/${id}/footage`, { method: "PUT", body: { path, ...(none && !path ? { none: true } : {}), version: sent } });
         merge(itemOf(res));
         return null;
       } catch (err) {
@@ -1350,7 +1350,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     }
   }, [reporters, fail]);
 
-  const saveSender = useCallback(async ({ itemId, reporterId, name, districtCode, subDistrict }: SaveSenderInput): Promise<string | null> => {
+  const saveSender = useCallback(async ({ itemId, reporterId, name, districtCode, subDistrict, quiet }: SaveSenderInput): Promise<string | null> => {
     let saved: { reporter: ApiReporter; stories: number };
     try {
       saved = await api("/desk/reporters/sender", { method: "POST", body: { item_id: itemId, district_code: districtCode || null, sub_district: subDistrict.trim() || null, ...(reporterId ? { reporter_id: reporterId } : { name: name.trim(), slug_code: reporterCode(name, reporters) }) } });
@@ -1359,7 +1359,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     }
     const option = reporterOption(toReporter(saved.reporter));
     setReporters((list) => [...list.filter((r) => r.id !== option.id), option]);
-    setNotice(`${option.name} is saved. Their next messages${saved.stories ? ` and ${saved.stories} waiting ${saved.stories === 1 ? "story" : "stories"}` : ""} carry this name.`, "success");
+    if (!quiet) setNotice(`${option.name} is saved. Their next messages${saved.stories ? ` and ${saved.stories} waiting ${saved.stories === 1 ? "story" : "stories"}` : ""} carry this name.`, "success");
     void load();
     return null;
   }, [reporters, setNotice, load]);

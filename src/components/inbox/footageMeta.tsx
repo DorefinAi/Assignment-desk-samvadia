@@ -13,6 +13,7 @@ export const FOOTAGE_META: Record<FootageStatus, { label: string; color: string;
   found: { label: "Found", color: "success.main", Icon: Video },
   manual: { label: "Picked by hand", color: "success.main", Icon: FolderCheck },
   not_found: { label: "Not found", color: "error.main", Icon: VideoOff },
+  none: { label: "No footage", color: "text.secondary", Icon: VideoOff },
   not_checked: { label: "Not checked", color: "text.secondary", Icon: Minus },
 };
 

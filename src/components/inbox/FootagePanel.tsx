@@ -172,6 +172,8 @@ function hint(item: IntakeItem, f: Footage): string | null {
       return f.path ? null : `Looking on the FTP for a folder that matches the slug${until ? `. Gives up at ${until}` : ""}.`;
     case "not_found":
       return "No matching folder turned up in time. Re-fetch, or pick the folder by hand.";
+    case "none":
+      return "The desk marked this story as having no footage. Re-fetch looks for it again.";
     case "found":
       return null;
     default:

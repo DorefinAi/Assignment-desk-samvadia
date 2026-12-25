@@ -627,6 +627,7 @@ export function newStoryBody(s: NewStoryInput) {
     priority: s.priority,
     slug: blank(s.slug),
     footage_path: blank(s.footagePath),
+    ...(s.noFootage ? { no_footage: true } : {}),
   };
 }
 

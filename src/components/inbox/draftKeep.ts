@@ -1,8 +1,18 @@
 // The unsent New story draft, kept for this browser tab so a reload does not lose it (owner, 22 Dec 2026). Only in
 // sessionStorage: it goes when the tab closes, and only the same person gets it back. Local files cannot be kept.
+import { NamedReporter } from "@/lib/reporterNames";
 import { IntakeItem } from "@/types/desk";
 import { MadeSlug } from "@/lib/generateSlug";
 import { EditedField, EMPTY_NEW_STORY, NewStoryDraftState, SlugParts } from "./newStoryDraft";
+
+/** Sent on the window with a story's id: it was rejected, so it leaves the open draft */
+export const DRAFT_REMOVE = "samvadia:draft-remove";
+
+/** Whether this story is in the draft open in this tab */
+export const inKeptDraft = (who: string, id: string, from?: Store | null): boolean => {
+  const kept = from === undefined ? keptDraft(who) : keptDraft(who, from);
+  return !!kept && (kept.target === id || kept.dropped.some((item) => item.id === id));
+};
 
 /** Signing out removes it (lib/auth.ts) */
 const KEY = "samvadia.new-story";
@@ -31,6 +41,9 @@ export interface KeptDraft {
   /** The desk's own text, set aside for "Put my text back" */
   mine: string | null;
   noDistrict: boolean;
+  /** The reporter a dropped message names, and whether an unknown sender is saved for them */
+  named?: NamedReporter | null;
+  linkSender?: boolean;
   /** Local files that were waiting; they must be attached again */
   files: number;
 }

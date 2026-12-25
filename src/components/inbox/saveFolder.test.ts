@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { saveFolder } from "./saveFolder";
-import { keepDraft, keptDraft, KeptDraft } from "./draftKeep";
+import { inKeptDraft, keepDraft, keptDraft, KeptDraft } from "./draftKeep";
 import { EMPTY_NEW_STORY } from "./newStoryDraft";
 
 const baran = { code: "BRN", name: "Baran" } as never;
@@ -40,4 +40,16 @@ test("a broken or missing copy is ignored, and full storage does not stop the de
 test("after a first Send saved the reporter, the folder that was on screen stays", () => {
   const first = saveFolder({ ...base, reporterChanged: true, reporter: "TNK" }).code;
   assert.equal(saveFolder({ ...base, picked: first, reporterChanged: false }).code, "TNK");
+});
+
+test("the reporter emptied: no folder, unless one is picked", () => {
+  assert.equal(saveFolder({ ...base, cleared: true }).code, "");
+  assert.equal(saveFolder({ ...base, cleared: true, picked: "JPR" }).code, "JPR");
+});
+test("a message in the open draft is known as such", () => {
+  const m = memory();
+  assert.equal(inKeptDraft("Asha", "a", m), false);
+  keepDraft(kept, m);
+  assert.equal(inKeptDraft("Asha", "a", m), true);
+  assert.equal(inKeptDraft("Asha", "b", m), false);
 });

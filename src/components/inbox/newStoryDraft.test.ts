@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { IntakeItem, StoryDraft } from "@/types/desk";
-import { cameraToLink, cameraToTakeOff, EditedField, EMPTY_NEW_STORY, filesToLeaveOut, fillFromMessages, footageToLeaveOut, isFootageOff, isLeftOut, mergedAs, onlyTyped, refill, sameSender, sendProblem, slugOutdated, slugText, takeLatest, unchanged, wantedDraft } from "./newStoryDraft";
+import { cameraToLink, cameraToTakeOff, EditedField, EMPTY_NEW_STORY, filesToLeaveOut, fillFromMessages, footageToLeaveOut, isFootageOff, isLeftOut, mergedAs, missingParts, slugAfterReporter, onlyTyped, refill, sameSender, sendProblem, slugOutdated, slugText, takeLatest, unchanged, wantedDraft } from "./newStoryDraft";
 import { reviewPatch } from "./selectionReview";
 import { activeSenderKey, groupBySender } from "./senderGroups";
 
@@ -223,4 +223,36 @@ test("the new reporter's sub-district stays when the messages change or leave", 
   assert.deepEqual(refill(typed, [a, b], [a], none).draft.subDistrict, typed.subDistrict);
   assert.deepEqual(refill(typed, [a], [], none).draft.subDistrict, typed.subDistrict);
   assert.deepEqual(onlyTyped(typed, none).subDistrict, typed.subDistrict);
+});
+
+test("another reporter clears a generated or reporter-sent slug; a typed one stays; no reporter, no slug", () => {
+  assert.equal(slugAfterReporter("251226_JPR_X_AV_RAM", false, true), "");
+  assert.equal(slugAfterReporter("MY_SLUG", true, true), "MY_SLUG");
+  assert.equal(slugAfterReporter("MY_SLUG", true, false), "");
+});
+
+test("what is missing is listed in the form's order", () => {
+  assert.deepEqual(missingParts({ story: "", reporterId: "", newName: "", slug: " " }, false), ["Slug", "Story", "Reporter", "Save in folder"]);
+  assert.deepEqual(missingParts({ story: "x", reporterId: "", newName: "Naya", slug: "S" }, true), []);
+});
+
+test("a story over the limit cannot be sent", () => {
+  assert.match(sendProblem({ story: "x".repeat(40001), reporterId: "r1", newName: "", slug: "S" }) ?? "", /over the limit/);
+});
+
+test("an emoji-only first line is neither text nor headline, and the dropped copy is not the desk's own text", () => {
+  const item = story("a", A, { headline: "🙏", body: "🙏\nबस पलटी, दस घायल" });
+  const filled = fillFromMessages(EMPTY_NEW_STORY, [item], none, item);
+  assert.equal(filled.story, "बस पलटी, दस घायल");
+  assert.equal(wantedDraft(item.draft, filled).headline, "बस पलटी, दस घायल");
+  assert.equal(takeLatest(filled, item, story("a", A, { headline: "🙏", body: "🙏\nनया पाठ" })).mine, null);
+});
+
+test("a slug cleared by the desk does not come back with a colleague's other change", () => {
+  assert.equal(takeLatest(shown({ slug: "" }), story("a", A), story("a", A, { category: "Crime" })).draft.slug, "");
+});
+
+test("a story marked as having no footage says so in the panel", () => {
+  const item = story("a", A, {}, { footage: { status: "none", path: null } as never });
+  assert.equal(fillFromMessages(EMPTY_NEW_STORY, [item], none, item).noFootage, true);
 });

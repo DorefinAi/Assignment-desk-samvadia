@@ -21,6 +21,7 @@ import { changesIn } from "./selectionReview";
 import FootagePanel from "./FootagePanel";
 import StoryTags from "./StoryTags";
 import DistrictLine from "./DistrictLine";
+import { DRAFT_REMOVE, inKeptDraft } from "./draftKeep";
 import RejectDialog from "./RejectDialog";
 import { useNewStory } from "./NewStoryDialog";
 
@@ -171,7 +172,10 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
     const ok = await desk.reject(item.id, reason, note, tags).catch(() => false);
     rejectLock.current = false;
     setRejectBusy(false);
-    if (ok) setRejecting(false);
+    if (ok) {
+      setRejecting(false);
+      window.dispatchEvent(new CustomEvent(DRAFT_REMOVE, { detail: item.id }));
+    }
   };
 
   return (
@@ -320,7 +324,7 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
         <ListItemText>Un-merge</ListItemText>
       </MenuItem>}
     </Menu>
-    {rejecting && <RejectDialog headline={item.draft.slug || item.draft.headline || item.id} withTags={desk.tagsUi && !!item.brainTags && !item.brainTags.complete} busy={rejectBusy} onClose={() => !rejectBusy && setRejecting(false)} onReject={doReject} />}
+    {rejecting && <RejectDialog inDraft={inKeptDraft(desk.reviewer, item.id)} headline={item.draft.slug || item.draft.headline || item.id} withTags={desk.tagsUi && !!item.brainTags && !item.brainTags.complete} busy={rejectBusy} onClose={() => !rejectBusy && setRejecting(false)} onReject={doReject} />}
     </>
   );
 }
