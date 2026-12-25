@@ -13,10 +13,12 @@ import { cancelUpload, cancelUploadsQuietly, isAllowedFile, refusedFilesMessage,
 import { Attachment, CameraVideo, District, Footage, FootageHit, IntakeItem, SendWarning } from "@/types/desk";
 import { useDesk } from "@/providers/DeskProvider";
 import { useCan } from "@/hooks/useCan";
-import { CATEGORIES, cleanSlug, LOCATIONS, slugError, typedSlugText } from "@/lib/slug";
+import { CATEGORIES, cleanSlug, slugError, typedSlugText } from "@/lib/slug";
+import { districtPlaces, DistrictPlaces, sendCheck } from "@/lib/sendCheck";
 import { generateSlug, MadeSlug, rebuildSlug } from "@/lib/generateSlug";
 import { KIND_ICON, MONO } from "@/components/common/shared";
-import { headlineFromStory, reporterCode, STORY_MAX, storyEntryProblem, storyPatch, storyTooLong, VISUAL_TYPES } from "@/lib/storyEntry";
+import { headlineFromStory, reporterCode, STORY_MAX, storyEntryProblem, storyPatch, storyTooLong, VISUAL_TYPES, withoutTypeInSlug } from "@/lib/storyEntry";
+import { withoutEmoji } from "@/lib/storyText";
 import { isShortStory } from "@/lib/storyText";
 import { NamedReporter, namedReporter } from "@/lib/reporterNames";
 import { contactKey } from "@/lib/contacts";
@@ -82,7 +84,8 @@ const forPanel = (types: readonly string[]) => types.includes(STORY_DRAG) || typ
 export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel = "Back to reporters" }: { /** A story sent here by its Add button; n makes a second press count */ incoming?: { id: string; n: number } | null; onCreated: (id: string) => void; onBack?: () => void; backLabel?: string }) {
   const desk = useDesk();
   const { items, reporters, live, ensureReporter, createStory, readStory, saveStory, districts, setFootage, setDistrict, approve, districtChoices, searchFootageNew, announce, reviewer } = desk;
-  const allowed = useCan("intake.review") && live;
+  const mayReview = useCan("intake.review");
+  const allowed = mayReview && live;
   const [draft, setDraft] = useState<NewStoryDraftState>(EMPTY_NEW_STORY);
   const [dropped, setDropped] = useState<IntakeItem[]>([]);
   const [rows, setRows] = useState<Row[]>([]);
@@ -286,14 +289,24 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
   const folders: District[] = choices.length ? choices : districts;
   const known = (code: string) => (folders.some((district) => district.code === code) ? code : "");
   const chosenFolder = saveFolder({
-    picked: filingDistrict, location: edited.has("location") ? known(draft.location) : "", story: source?.district,
+    picked: filingDistrict, location: "", story: source?.district,
     cleared: edited.has("reporter") && !draft.reporterId && !newName,
     reporterChanged: !!newName || (!!source && draft.reporterId !== (source.reporterId ?? "")),
     reporter: newName ? "" : known(reporterDistrict),
   });
-  const folder = { ...chosenFolder, picked: !!filingDistrict || (edited.has("location") && !!known(draft.location)) };
+  const folder = { ...chosenFolder, picked: !!filingDistrict };
   const folderName = folders.find((district) => district.code === folder.code)?.name ?? folder.code;
-  const folderPlaces = districts.find((district) => district.code === folder.code)?.places ?? [];
+  // The district's places, or its tehsil folders on the drive (Jaipur Rural): asked when the folder changes
+  const [placesOf, setPlacesOf] = useState<(DistrictPlaces & { code: string }) | null>(null);
+  useEffect(() => {
+    if (!folder.code || !allowed) return;
+    let current = true;
+    districtPlaces(folder.code).then((found) => { if (current) setPlacesOf({ ...found, code: folder.code }); }).catch(() => undefined);
+    return () => { current = false; };
+  }, [folder.code, allowed]);
+  const fetchedPlaces = placesOf?.code === folder.code ? placesOf : null;
+  const folderPlaces = fetchedPlaces?.places ?? districts.find((district) => district.code === folder.code)?.places ?? [];
+  const byTehsil = !!fetchedPlaces?.tehsil;
   // The place picked for this district; nothing for another one
   const place = draft.place?.district === folder.code && folderPlaces.some((p) => p.folder === draft.place?.folder) ? draft.place.folder : "";
   const placeName = folderPlaces.find((p) => p.folder === place)?.name ?? "";
@@ -354,7 +367,8 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
     /* eslint-enable react-hooks/set-state-in-effect */
   }, [allowed, restored, reviewer]);
 
-  const mark = (field: EditedField) => setEdited((current) => new Set(current).add(field));
+  /** The desk changed a field: the old error is about the story as it was (owner, 26 Dec 2026) */
+  const mark = (field: EditedField) => { setError(null); setEdited((current) => new Set(current).add(field)); };
   const patch = (next: Partial<NewStoryDraftState>) => setDraft((current) => ({ ...current, ...next }));
 
   const clear = useCallback(() => {
@@ -429,7 +443,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
       if (ask !== slugAsk.current || slugShown.current !== draft.slug) return;
       tried.current.push(next.slug);
       setMade({ ...next, parts });
-      setSlugNote(null);
+      setSlugNote(next.sharedCode ? { slug: next.slug, text: "Several reporters share this reporter's code, so it is not in the slug. Add the reporter's name at the end." } : null);
       mark("slug");
       patch({ slug: next.slug });
     } catch (cause) {
@@ -460,7 +474,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
     return () => { current = false; window.clearTimeout(timer); };
   }, [outdated, made, slugReporter, slugLocation, newReporter, slugType, slugItem]);
 
-  const namedIn = (from: IntakeItem[], own: ReadonlySet<EditedField>) => (own.has("reporter") ? null : from.map((one) => namedReporter(one, reporters, one.district?.code ?? "")).find(Boolean) ?? null);
+  const namedIn = (from: IntakeItem[], own: ReadonlySet<EditedField>) => (own.has("reporter") && (draft.reporterId || draft.newName) ? null : from.map((one) => namedReporter(one, reporters, one.district?.code ?? "")).find(Boolean) ?? null);
   /** The fields from these messages. A message that names its reporter sets that one; the chat stays with who sent it */
   const fill = (from: NewStoryDraftState, next: IntakeItem[], own: ReadonlySet<EditedField>, added: IntakeItem) => {
     const filled = fillFromMessages(from, next, own, added);
@@ -613,8 +627,13 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
     removeMessage.current = (id) => {
       if (sending || !dropped.some((item) => item.id === id) && target !== id) return;
       const rest = latest.filter((item) => item.id !== id);
-      if (target === id || (!rest.length && !edited.size && !rows.length)) { discard(); return; }
-      if (!target) takeMessages(rest);
+      // The last message rejected: nothing of it stays, not its folder, reporter or text (owner, 26 Dec 2026)
+      if (target === id || !rest.length) { discard(); return; }
+      if (target) return;
+      const gone = latest.find((item) => item.id === id);
+      const its = gone ? withoutEmoji(gone.draft.body).trim() : "";
+      takeMessages(rest);
+      if (its && edited.has("story")) setDraft((now) => (now.story.includes(its) ? { ...now, story: now.story.replace(its, "").replace(/\n{3,}/g, "\n\n").trim() } : now));
     };
   });
   useEffect(() => {
@@ -668,11 +687,17 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
     sendingLock.current = true;
     setSending(true);
     setError(null); setCheck(null);
-    // The folder on screen now stays, whatever the first tries save: a second press never files it somewhere else
-    if (folder.code && !filingDistrict) { pinned.current = true; setFilingDistrict(folder.code); keepMore({ filing: folder.code, pinned: true }); }
     // The story's own number before anything is asked: a draft opened again meanwhile finds this same story
     if (!targetId.current && !dropped.length) { clientId.current ||= newClientId(); keepMore({ clientId: clientId.current }); }
     try {
+      // Asked first: a refused Send makes no story and combines no messages (owner, 26 Dec 2026)
+      if (!approving.current) {
+        const stop = await sendCheck({ slug: draft.slug.trim(), itemIds: [...dropped.map((item) => item.id), ...(targetId.current ? [targetId.current] : [])],
+          districtCode: folder.code, place, footagePath: draft.footagePath, files: rows.length > 0 || visuals.files > 0 });
+        if (stop) throw new Error(stop);
+      }
+      // The folder on screen now stays, whatever the first tries save: a second press never files it somewhere else
+      if (folder.code && !filingDistrict) { pinned.current = true; setFilingDistrict(folder.code); keepMore({ filing: folder.code, pinned: true }); }
       let reporterId = createdReporter.current?.id || draft.reporterId;
       if (!reporterId && draft.newName.trim()) {
         const added = await ensureReporter(draft.newName.trim(), folder.code, subDistrict);
@@ -890,18 +915,12 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
     || !!draft.visualType || !!draft.location || !!draft.category || draft.priority !== "normal";
   const disabled = sending || !allowed || !restored;
   const refusal = refused?.wait && restored && !sending ? null : refused;
-  /** The folder's district, unless the desk picked a location of its own */
-  const shownLocation = edited.has("location") ? draft.location : folder.code || draft.location;
-  const ftpFolder = (code: string) => folders.find((district) => district.code === code)?.ftpFolder ?? code;
-  const locationDiffers = !!shownLocation && !!folder.code && shownLocation !== folder.code && ftpFolder(shownLocation) !== ftpFolder(folder.code);
-  // Every district the server has; the short list only for a backend without them
-  const listed = districts.length ? districts : LOCATIONS;
-  const locations = !shownLocation || listed.some((place) => place.code === shownLocation) ? listed : [{ code: shownLocation, name: shownLocation }, ...listed];
   const removing = rows.some((row) => row.removing);
-  const slugProblem = draft.slug ? slugError(draft.slug, draft.location) : null;
+  const slugProblem = draft.slug ? slugError(draft.slug, folder.code || draft.location) : null;
   const hasReporter = !!draft.reporterId || !!newName;
   /** What Send still waits for: listed beside the button, and red in its field once the story is begun */
-  const missing = dirty && allowed && restored && !sending ? missingParts(draft, !districtMissing) : [];
+  const begun = edited.size > 0 || needed || rows.length > 0 || !!error;
+  const missing = dirty && begun && allowed && restored && !sending ? missingParts(draft, !districtMissing) : [];
   const slugMissing = missing.includes("Slug") && !generating;
   const tooLong = storyTooLong(draft.story);
   // A file dropped beside the panel is not opened by the browser in place of the desk
@@ -958,7 +977,6 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
 
       <Box data-testid="new-story-scroll" sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 2, py: 2, display: "flex", flexDirection: "column", gap: 1.75, "& > *": { flexShrink: 0 } }}>
         {!allowed && <Box role="note" sx={{ p: 1.25, border: "1px solid", borderColor: "divider", borderRadius: "8px", color: "text.secondary", fontSize: "0.8125rem" }}>Your role can read Intake but cannot create or approve stories.</Box>}
-        {serverAttached && <Box role="status" sx={{ p: 1.25, border: "1px solid", borderColor: "warning.main", borderRadius: "8px", color: "warning.main", fontSize: "0.75rem" }}>Samvadia already has this story. Retry uses the same story; Discard only clears this editor and never deletes it.</Box>}
         {(lost || changed) && <Box role="alert" sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1, p: 1.25, border: "1px solid", borderColor: "warning.main", borderRadius: "8px" }}>
           <Typography sx={{ flex: "1 1 180px", fontSize: "0.75rem", color: "warning.main" }}>{lost ? "A story here is no longer waiting for review." : "Something changed in a story here after you added it."} What you typed yourself stays.</Typography>
           <Button size="small" variant="outlined" onClick={showLatest}>Use latest</Button>
@@ -976,7 +994,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
             onBlur={() => { const clean = cleanSlug(draft.slug); if (clean !== draft.slug) patch({ slug: clean }); }}
             helperText={slugProblem ?? (generating ? "Making the slug…" : slugNote?.slug === draft.slug ? slugNote.text : !draft.slug ? (!hasReporter ? "Add the reporter name from the dropdown, then press Generate." : !draft.visualType ? "Select the visual type, then press Generate. Or type a slug." : "Press Generate, or type one.") : made?.slug === draft.slug && !made.model ? "Made with the rules only: the model did not answer." : undefined)}
             slotProps={{ input: { sx: { fontFamily: MONO, fontWeight: 600 }, endAdornment: draft.slug
-              ? <InputAdornment position="end"><Tooltip title="Clear the slug"><span><IconButton size="small" aria-label="Clear the slug" disabled={disabled || generating} onClick={() => { mark("slug"); setMade(null); setSlugNote(null); patch({ slug: "" }); }}><X size={16} /></IconButton></span></Tooltip></InputAdornment> : undefined } }}
+              ? <InputAdornment position="end"><IconButton size="small" aria-label="Clear the slug" title="Clear the slug" disabled={disabled || generating} onClick={() => { mark("slug"); setMade(null); setSlugNote(null); patch({ slug: "" }); }}><X size={16} /></IconButton></InputAdornment> : undefined } }}
           />
           <Button variant="outlined" disabled={disabled || generating || outdated} onClick={() => void generate()} startIcon={generating ? <CircularProgress size={14} color="inherit" /> : <Sparkles size={15} />} sx={{ height: 40, flexShrink: 0 }}>Generate</Button>
         </Box>
@@ -1090,18 +1108,19 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
         </Box>
         <Box>
           <TextField select fullWidth size="small" label="Save in folder" value={folder.code || (noDistrict ? "none" : "")} disabled={disabled} required error={missing.includes("Save in folder")}
-            onChange={(event) => { const code = event.target.value; pinned.current = false; setNoDistrict(code === "none"); setFilingDistrict(code === "none" ? "" : code); }}
+            onChange={(event) => { const code = event.target.value; pinned.current = false; setError(null); setNoDistrict(code === "none"); setFilingDistrict(code === "none" ? "" : code); }}
             helperText={folder.code ? folder.why : noDistrict ? "The files go to Vartamaan_DND." : draft.newName.trim() ? "Choose the new reporter's district." : draft.reporterId ? "This reporter has no district yet. Choose the folder." : "Shown once a reporter is chosen."}>
             <MenuItem value="">Choose a district</MenuItem>
             {folderOptions.map((district) => <MenuItem key={district.code} value={district.code}>{district.name}</MenuItem>)}
             {mayHaveNone && !source?.district && !draft.newName.trim() && <MenuItem value="none">No district (Vartamaan_DND)</MenuItem>}
           </TextField>
           {folderPlaces.length > 0 && (
-            <TextField select fullWidth size="small" label="Place" value={place} disabled={disabled} sx={{ mt: 1.5 }}
-              onChange={(event) => patch({ place: event.target.value ? { district: folder.code, folder: event.target.value } : undefined })}
-              helperText={place ? `The files from the messages go in the ${placeName} folder inside ${folderName}. Footage already on the drive stays where it is.` : `Pick a place if the story is from there. Now it goes in the main ${folderName} folder.`}
+            <TextField select fullWidth size="small" label={byTehsil ? "Tehsil" : "Place"} value={place} disabled={disabled} sx={{ mt: 1.5 }}
+              onChange={(event) => { setError(null); patch({ place: event.target.value ? { district: folder.code, folder: event.target.value } : undefined }); }}
+              helperText={place ? `The files from the messages go in the ${placeName} folder inside ${folderName}. Footage already on the drive stays where it is.`
+                : byTehsil ? `${folderName} keeps its stories by tehsil. Pick the tehsil, unless the slug names it.` : `Pick a place if the story is from there. Now it goes in the main ${folderName} folder.`}
               slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
-              <MenuItem value="">{folderName} (main folder)</MenuItem>
+              <MenuItem value="">{byTehsil ? "The tehsil the slug names" : `${folderName} (main folder)`}</MenuItem>
               {folderPlaces.map((p) => <MenuItem key={p.folder} value={p.folder}>{p.name}</MenuItem>)}
             </TextField>
           )}
@@ -1110,12 +1129,14 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
         </Box>
         <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 1 }}>
           <TextField select fullWidth size="small" label="Add Visual Type" value={draft.visualType} disabled={disabled} error={needed && !draft.visualType}
-            onChange={(event) => { const visualType = event.target.value; mark("visualType"); const old = !visualType && !!made && made.slug === draft.slug; if (old) clearSlug("Cleared: a generated slug needs a visual type."); patch({ visualType, ...(old ? { slug: "" } : {}) }); }}>
-            <MenuItem value="">Not set</MenuItem>
+            onChange={(event) => {
+              const visualType = event.target.value; mark("visualType");
+              // No Visuals: no AV or any other type in the slug, whoever wrote it (owner, 26 Dec 2026). One Generate made follows by itself
+              const bare = visualType === "NONE" && !!draft.slug && !(made && made.slug === draft.slug) ? withoutTypeInSlug(draft.slug) : draft.slug;
+              if (bare !== draft.slug) { mark("slug"); setSlugNote({ slug: bare, text: "No Visuals: the type was taken out of the slug." }); }
+              patch({ visualType, slug: bare });
+            }}>
             {VISUAL_TYPES.map((type) => <MenuItem key={type.value} value={type.value}>{type.label}</MenuItem>)}
-          </TextField>
-          <TextField select fullWidth size="small" label="Location" value={shownLocation} disabled={disabled} error={locationDiffers} helperText={locationDiffers ? `Not the folder it is saved in. Octopus will be given ${folderName}.` : undefined} onChange={(event) => { mark("location"); setFilingDistrict(""); patch({ location: event.target.value }); }}>
-            <MenuItem value="">Not set</MenuItem>{locations.map((place) => <MenuItem key={place.code} value={place.code}>{place.name}</MenuItem>)}
           </TextField>
           <TextField select fullWidth size="small" label="Category" value={draft.category} disabled={disabled} onChange={(event) => { mark("category"); patch({ category: event.target.value }); }}>
             <MenuItem value="">Not set</MenuItem>{CATEGORIES.map((category) => <MenuItem key={category} value={category}>{category}</MenuItem>)}
@@ -1138,7 +1159,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
         </Box>}
       </Box>}
       <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, px: 2, py: 1.5, borderTop: "1px solid", borderColor: "divider", flexShrink: 0 }}>
-        <Button color="error" variant="outlined" disabled={!dirty || disabled} startIcon={!restored && allowed ? <CircularProgress size={15} color="inherit" /> : <Trash2 size={15} />} onClick={() => setConfirmDiscard(true)}>{!restored && allowed ? "Loading…" : "Discard"}</Button>
+        <Button color="error" variant="outlined" disabled={!dirty || sending || !restored || !mayReview} startIcon={!restored && allowed ? <CircularProgress size={15} color="inherit" /> : <Trash2 size={15} />} onClick={() => setConfirmDiscard(true)}>{!restored && allowed ? "Loading…" : "Discard"}</Button>
         <Button variant="contained" disabled={disabled || !!sendProblem(draft) || !!slugProblem || lost || changed || waiting || removing || generating || outdated || districtMissing} onClick={() => void send()} startIcon={sending ? <CircularProgress size={15} color="inherit" /> : <Upload size={15} />}>{sending ? "Sending…" : "Send to Octopus"}</Button>
       </Box>
 

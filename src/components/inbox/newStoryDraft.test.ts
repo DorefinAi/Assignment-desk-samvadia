@@ -256,3 +256,11 @@ test("a story marked as having no footage says so in the panel", () => {
   const item = story("a", A, {}, { footage: { status: "none", path: null } as never });
   assert.equal(fillFromMessages(EMPTY_NEW_STORY, [item], none, item).noFootage, true);
 });
+
+test("a draft whose reporter was emptied takes the reporter of a known reporter's message (owner, 26 Dec 2026)", () => {
+  const empty = { ...EMPTY_NEW_STORY, story: "typed" };
+  const filled = fillFromMessages(empty, [story("a", A, {}, { reporterId: "r9" })], new Set<EditedField>(["reporter", "story"]));
+  assert.equal(filled.reporterId, "r9");
+  const chosen = fillFromMessages({ ...empty, reporterId: "r2" }, [story("a", A, {}, { reporterId: "r9" })], new Set<EditedField>(["reporter"]));
+  assert.equal(chosen.reporterId, "r2");  // one the desk chose stays
+});

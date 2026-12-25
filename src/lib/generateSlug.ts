@@ -19,7 +19,12 @@ export interface MadeSlug {
   subject: string;
   /** false: the model gave nothing, the rules alone made it */
   model: boolean;
+  /** Several reporters share this reporter's code: the slug ends without it, for the desk to write (owner, 26 Dec 2026) */
+  sharedCode?: boolean;
 }
+
+type Choice = { slug: string; subject: string; model: boolean; shared_code?: boolean };
+const made = (c: Choice): MadeSlug => ({ slug: c.slug, subject: c.subject, model: c.model, sharedCode: !!c.shared_code });
 
 const body = (r: SlugRequest) => ({
   text: r.text.slice(0, 21000), reporter_id: r.reporterId || null, city_code: r.location || null,
@@ -28,12 +33,13 @@ const body = (r: SlugRequest) => ({
 
 /** Another slug than those in `tried`; an Error says in plain words why there is none */
 export async function generateSlug(request: SlugRequest, tried: string[]): Promise<MadeSlug> {
-  const res = await api<{ choice: MadeSlug | null; busy?: boolean }>("/desk/slug/generate", { method: "POST", body: { ...body(request), tried: tried.slice(-60) } });
-  if (res.choice) return res.choice;
+  const res = await api<{ choice: Choice | null; busy?: boolean }>("/desk/slug/generate", { method: "POST", body: { ...body(request), tried: tried.slice(-60) } });
+  if (res.choice) return made(res.choice);
   throw new Error(res.busy ? "The model is busy. Press Generate again in a moment." : tried.length ? "No more ideas for this story. Type the slug." : "No usable words in this story. Type the slug.");
 }
 
 /** The same words with the reporter, location or type as they are now; the model is not asked */
 export async function rebuildSlug(request: SlugRequest, words: string): Promise<MadeSlug | null> {
-  return (await api<{ choice: MadeSlug | null }>("/desk/slug/generate", { method: "POST", body: { ...body(request), text: "", words } })).choice;
+  const choice = (await api<{ choice: Choice | null }>("/desk/slug/generate", { method: "POST", body: { ...body(request), text: "", words } })).choice;
+  return choice ? made(choice) : null;
 }

@@ -24,3 +24,12 @@ test("sub-districts: every list has names, each once, none longer than the box t
     assert.equal(new Set(names.map((name) => name.toLowerCase())).size, names.length, code);
   }
 });
+
+test("No Visuals takes the type out of any slug, and only the type (owner, 26 Dec 2026)", async () => {
+  const { withoutTypeInSlug, VISUAL_TYPES: types } = await import("./storyEntry");
+  assert.equal(types[0].value, "NONE");
+  assert.equal(types[0].label, "No Visuals");
+  assert.equal(withoutTypeInSlug("261226_JPR_BUS_HADSA_AV_RAM"), "261226_JPR_BUS_HADSA_RAM");
+  assert.equal(withoutTypeInSlug("261226_jpr_live_mela_avb_ram"), "261226_jpr_live_mela_ram");
+  assert.equal(withoutTypeInSlug("261226_JPR_BUS_HADSA_RAM"), "261226_JPR_BUS_HADSA_RAM");
+});

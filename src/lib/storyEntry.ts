@@ -4,6 +4,8 @@ import { SUB_DISTRICTS } from "@/lib/subDistricts";
 
 /** The backend's story types (models.STORY_TYPES). */
 export const VISUAL_TYPES = [
+  // No Visuals: the slug carries no type at all (owner, 26 Dec 2026)
+  { value: "NONE", label: "No Visuals" },
   { value: "AV", label: "AV" },
   { value: "AVB", label: "AVB" },
   { value: "PKG", label: "PKG (package)" },
@@ -42,6 +44,18 @@ export function storyPatch(text: string): Pick<StoryDraft, "headline" | "body"> 
 export function storyEdit(draft: Pick<StoryDraft, "headline" | "body">, text: string): Partial<Pick<StoryDraft, "headline" | "body">> {
   const headline = draft.headline.trim();
   return !headline || headline === headlineFromStory(draft.body) ? storyPatch(text) : { body: text };
+}
+
+/** The types a slug can carry: every one but No Visuals */
+const SLUG_TYPES = new Set<string>(VISUAL_TYPES.map((t) => t.value).filter((v) => v !== "NONE"));
+
+/** The slug without its visual type (No Visuals): the last _AV_-like part goes, the date and words stay */
+export function withoutTypeInSlug(slug: string): string {
+  const parts = slug.split("_");
+  for (let n = parts.length - 1; n > 0; n--) {
+    if (SLUG_TYPES.has(parts[n].toUpperCase())) return [...parts.slice(0, n), ...parts.slice(n + 1)].join("_");
+  }
+  return slug;
 }
 
 /** A reporter code accepted by Samvadia: 2–16 ASCII letters/digits, unique among loaded reporters. */

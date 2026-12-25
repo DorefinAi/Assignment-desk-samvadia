@@ -49,7 +49,9 @@ export function fillFromMessages(current: NewStoryDraftState, items: IntakeItem[
     story: edited.has("story") ? (added ? [current.story.trimEnd(), plain(proposedStory([added])).draft.body.trim()].filter(Boolean).join("\n\n") : current.story) : whole.draft.body,
     slug: keep("slug", current.slug, first((i) => i.draft.slug)),
     // An older story of a saved sender may have no reporter yet
-    reporterId: keep("reporter", current.reporterId, first((i) => i.reporterId) || first((i) => i.sentBy?.id)),
+    // A draft whose reporter field is empty takes a known reporter's message's one, edited or not (owner, 26 Dec 2026)
+    reporterId: current.reporterId || current.newName.trim() ? keep("reporter", current.reporterId, first((i) => i.reporterId) || first((i) => i.sentBy?.id))
+      : first((i) => i.reporterId) || first((i) => i.sentBy?.id),
     visualType: keep("visualType", current.visualType, first((i) => i.visualType)),
     location: keep("location", current.location, first((i) => i.draft.locationCode)),
     category: keep("category", current.category, first((i) => i.draft.category)),
