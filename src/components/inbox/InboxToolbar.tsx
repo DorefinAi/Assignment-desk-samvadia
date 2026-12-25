@@ -6,14 +6,14 @@
 // On phones "+ New story" switches to the always-mounted editor; on computers that editor is already visible.
 // The state lives in the inbox page and DeskProvider; this only places it.
 import React, { useState } from "react";
-import { Box, IconButton, InputAdornment, InputBase, Tooltip, useMediaQuery, useTheme } from "@mui/material";
+import { Box, CircularProgress, IconButton, InputAdornment, InputBase, Tooltip, useMediaQuery, useTheme } from "@mui/material";
 import { ArrowLeft, Search, X } from "lucide-react";
 import { IntakeItem } from "@/types/desk";
 import { SOURCE_META } from "@/components/common/shared";
 import { useDesk } from "@/providers/DeskProvider";
 import InboxFilterBar from "./InboxFilterBar";
 import DeskFilterRow from "@/components/common/DeskFilterRow";
-import { InboxTab, SourceFilter, TAB_MATCH } from "./InboxList";
+import { countItems, InboxTab, SourceFilter } from "./InboxList";
 import { pillSx, useChatColors } from "./chatTheme";
 import { NewStoryButton } from "./NewStoryDialog";
 import { useNow } from "@/hooks/useNow";
@@ -56,19 +56,21 @@ function SourcePills({ source, onSource, short }: { source: SourceFilter; onSour
   );
 }
 
-function StatusTabs({ items, tab, onTab }: Pick<InboxToolbarProps, "items" | "tab" | "onTab">) {
+/** Each tab with the number of stories its list holds; no number until all of them are in */
+function StatusTabs({ items, tab, onTab, source, query }: Pick<InboxToolbarProps, "items" | "tab" | "onTab" | "source" | "query">) {
   const c = useChatColors();
+  const { historyLoading } = useDesk();
   return (
     <Box role="tablist" aria-label="Review status" sx={{ display: "flex", gap: 0.5, flexShrink: 0 }}>
       {TABS.map((t) => {
-        const count = items.filter(TAB_MATCH[t.key]).length;
+        const count = historyLoading ? null : countItems(items, t.key, source, query);
         const active = t.key === tab;
         return (
           <Box key={t.key} component="button" role="tab" aria-selected={active} onClick={() => onTab(t.key)} sx={pillSx(c, active)}>
             {t.label}
-            <Box component="span" sx={{ fontWeight: 500, opacity: 0.8, fontVariantNumeric: "tabular-nums" }}>
+            {count === null ? <CircularProgress size={10} color="inherit" aria-label="Counting" /> : <Box component="span" sx={{ fontWeight: 500, opacity: 0.8, fontVariantNumeric: "tabular-nums" }}>
               {count}
-            </Box>
+            </Box>}
           </Box>
         );
       })}
@@ -106,7 +108,7 @@ function OtherFilters() {
 }
 
 /** Computers: one row under the main nav, in place of the page's description line */
-export function InboxTopBar({ items, tab, onTab, source, onSource }: InboxToolbarProps) {
+export function InboxTopBar({ items, tab, onTab, source, onSource, query }: InboxToolbarProps) {
   const theme = useTheme();
   const roomy = useMediaQuery(theme.breakpoints.up("lg"), { noSsr: true });
   return (
@@ -115,11 +117,11 @@ export function InboxTopBar({ items, tab, onTab, source, onSource }: InboxToolba
       aria-label="Intake filters"
       sx={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 1, minHeight: 60, px: 2, py: 1, borderBottom: "1px solid", borderColor: "divider", backgroundColor: "background.default" }}
     >
-      {/* Sources and review tabs scroll sideways when the window is narrow; the filters on the right always show */}
-      <Box sx={{ flex: "1 1 auto", minWidth: 0, display: "flex", alignItems: "center", gap: 0.75, overflowX: "auto", scrollbarWidth: "none" }}>
+      {/* Sources and review tabs take a second line when the window is narrow, so no tab hides behind the filters */}
+      <Box sx={{ flex: "1 1 auto", minWidth: 0, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 0.75 }}>
         <SourcePills source={source} onSource={onSource} short={!roomy} />
-        <Divider />
-        <StatusTabs items={items} tab={tab} onTab={onTab} />
+        {roomy && <Divider />}
+        <StatusTabs items={items} tab={tab} onTab={onTab} source={source} query={query} />
       </Box>
       <OtherFilters />
       {!roomy && <NewStoryButton />}
@@ -177,7 +179,7 @@ export function InboxStackedFilters({ items, tab, onTab, source, onSource, query
         <NewStoryButton compact />
       </Box>
       <Box sx={{ overflowX: "auto", scrollbarWidth: "none" }}>
-        <StatusTabs items={items} tab={tab} onTab={onTab} />
+        <StatusTabs items={items} tab={tab} onTab={onTab} source={source} query={query} />
       </Box>
     </Box>
   );

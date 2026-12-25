@@ -15,7 +15,7 @@ const tick = (on: boolean) => <ListItemIcon sx={{ minWidth: "26px !important" }}
 
 /** stacked: one filter per line, for the "Filters" popover */
 export default function InboxFilterBar({ stacked = false }: { stacked?: boolean }) {
-  const { filters, setFilters, kindCounts, districts } = useDesk();
+  const { filters, setFilters, kindCounts, districts, historyLoading } = useDesk();
   const c = useChatColors();
   const [open, setOpen] = useState<Open>(null);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
@@ -29,7 +29,7 @@ export default function InboxFilterBar({ stacked = false }: { stacked?: boolean 
       {kindCounts && (
         <Box component="button" onClick={show("kind")} aria-haspopup="menu" aria-expanded={open === "kind"} aria-label={`Showing ${KIND_LABEL[filters.kind]}, change`} sx={pillSx(c, filters.kind !== "story")}>
           {KIND_LABEL[filters.kind]}
-          <Box component="span" sx={{ fontWeight: 500, opacity: 0.8, fontVariantNumeric: "tabular-nums" }}>{kindCounts[filters.kind]}</Box>
+          <Box component="span" sx={{ fontWeight: 500, opacity: 0.8, fontVariantNumeric: "tabular-nums" }}>{historyLoading ? "…" : kindCounts[filters.kind]}</Box>
           {caret}
         </Box>
       )}
@@ -46,7 +46,7 @@ export default function InboxFilterBar({ stacked = false }: { stacked?: boolean 
           <MenuItem key={k} selected={filters.kind === k} onClick={() => (setFilters({ kind: k }), close())} sx={{ fontSize: "0.875rem" }}>
             {tick(filters.kind === k)}
             <Box component="span" sx={{ flex: 1 }}>{KIND_LABEL[k]}</Box>
-            <Box component="span" sx={{ ml: 2, color: "text.secondary", fontVariantNumeric: "tabular-nums" }}>{kindCounts?.[k] ?? 0}</Box>
+            <Box component="span" sx={{ ml: 2, color: "text.secondary", fontVariantNumeric: "tabular-nums" }}>{historyLoading ? "…" : kindCounts?.[k] ?? 0}</Box>
           </MenuItem>
         ))}
       </Menu>

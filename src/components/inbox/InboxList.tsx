@@ -13,6 +13,8 @@ import { useDesk } from "@/providers/DeskProvider";
 import ChatAvatar from "./ChatAvatar";
 import { groupBySender, SenderGroup } from "./senderGroups";
 import { FootageMark } from "./footageMeta";
+import { KIND_LABEL } from "./StoryMeta";
+import { rangeLabel } from "@/lib/ist";
 import { ChatColors, useChatColors } from "./chatTheme";
 
 export type InboxTab = "review" | "approved" | "rejected" | "all";
@@ -25,13 +27,19 @@ export const TAB_MATCH: Record<InboxTab, (item: IntakeItem) => boolean> = {
   all: () => true,
 };
 
+/** Whether the list shows this story under that tab, source and search */
+const shows = (tab: InboxTab, source: SourceFilter, query: string) => {
+  const q = query.trim().toLowerCase();
+  return (i: IntakeItem) => TAB_MATCH[tab](i) && (source === "all" || i.source === source)
+    && (!q || [i.draft.headline, i.rawText, i.sender.name, i.reporterName ?? "", i.sender.contact, i.chat ?? "", i.subject ?? "", i.draft.slug].some((t) => t.toLowerCase().includes(q)));
+};
+/** The number on a tab: exactly what its list holds with the filters as they are */
+export const countItems = (items: IntakeItem[], tab: InboxTab, source: SourceFilter, query: string) => items.filter(shows(tab, source, query)).length;
+
 /** The rows the list shows, in its order (newest first). The page uses it to pick the next story. */
 export function visibleItems(items: IntakeItem[], tab: InboxTab, source: SourceFilter, query: string) {
-  const q = query.trim().toLowerCase();
   return items
-    .filter(TAB_MATCH[tab])
-    .filter((i) => source === "all" || i.source === source)
-    .filter((i) => !q || [i.draft.headline, i.rawText, i.sender.name, i.reporterName ?? "", i.sender.contact, i.chat ?? "", i.subject ?? "", i.draft.slug].some((t) => t.toLowerCase().includes(q)))
+    .filter(shows(tab, source, query))
     // By the list's time: a merge target sits where its newest piece arrived (list_at)
     .sort((a, b) => new Date(b.listAt || b.receivedAt).getTime() - new Date(a.listAt || a.receivedAt).getTime());
 }
@@ -197,7 +205,10 @@ export default function InboxList({ items, tab, source, query, selectedKey, onSe
   const c = useChatColors();
   const now = useNow(30000);
   const { filters, setFilters, markRead, markUnread, historyLoading, historyProblem, listError } = useDesk();
-  const filtered = filters.range !== "any" || filters.kind !== "story" || !!filters.district;
+  const { districts } = useDesk();
+  const filtered = filters.range !== "today" || filters.kind !== "story" || !!filters.district;
+  /** The filters in words, for a list they left empty */
+  const using = [source !== "all" && SOURCE_META[source].label, filters.kind !== "story" && KIND_LABEL[filters.kind], filters.district && (districts.find((d) => d.code === filters.district)?.name ?? filters.district), filters.range !== "today" && rangeLabel(filters)].filter(Boolean).join(", ");
   const [menu, setMenu] = useState<MenuAt | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -250,10 +261,10 @@ export default function InboxList({ items, tab, source, query, selectedKey, onSe
           <EmptyState title="Loading messages…" hint="News for the selected date is arriving from Samvadia." />
         ) : visible.length === 0 && (
           <EmptyState
-            title={q ? "Nothing matches that search" : filtered ? "Nothing matches these filters" : tab === "review" ? "All caught up" : "No news for this date"}
-            hint={q ? "Try the sender's name or a word from the message." : filtered ? "Clear the filters to see more." : tab === "review" ? "New WhatsApp messages and emails show up here." : "Stories move here once they are reviewed."}
+            title={q ? (using ? "Nothing matches that search with these filters" : "Nothing matches that search") : filtered || using ? "Nothing matches these filters" : tab === "review" ? "All caught up" : "No news for this date"}
+            hint={q ? (using ? `Filters on: ${using}. Clear them, or try the sender's name.` : "Try the sender's name or a word from the message.") : filtered || using ? `Filters on: ${using}. Clear them to see more.` : tab === "review" ? "New WhatsApp messages and emails show up here." : "Stories move here once they are reviewed."}
             action={
-              !q && filtered ? (
+              filtered ? (
                 <Button variant="outlined" onClick={() => setFilters({ range: "today", customFrom: "", customTo: "", kind: "story", district: null })} sx={{ borderColor: "divider", color: "text.primary" }}>
                   Clear filters
                 </Button>

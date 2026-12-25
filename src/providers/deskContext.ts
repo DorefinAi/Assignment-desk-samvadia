@@ -127,6 +127,8 @@ export interface DeskContextValue {
   setFilters: (patch: Partial<InboxFilters>) => void;
   /** Items per kind for the current time window; null when the backend doesn't send it (selector hidden) */
   kindCounts: KindCounts | null;
+  /** Stories waiting for a decision today, whatever the filters show; null when the list itself says it */
+  toReview: number | null;
   /** Older stories are still arriving behind the newest ones (API only) */
   historyLoading?: boolean;
   /** Why the list is not complete: the older stories failed to load, or there are more than the desk reads; else null */

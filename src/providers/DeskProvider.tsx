@@ -465,6 +465,7 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
       kindCounts: null,
       districts: [],
       recheckFootage: async () => {},
+      toReview: null,
       setFootage: async () => "The FTP needs the backend.",
       browseFtp: () => Promise.reject(new Error("The FTP needs the backend.")),
       searchFootage: () => Promise.reject(new Error("The FTP needs the backend.")),

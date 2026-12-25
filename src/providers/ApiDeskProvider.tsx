@@ -1474,7 +1474,8 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       filters,
       setFilters,
       kindCounts: storiesAllowed ? kindCounts : null,
-      historyLoading: storiesAllowed && (historyLoading || listFor !== filters),
+      toReview,
+      historyLoading: storiesAllowed && (historyLoading || (listFor !== filters && !listError)),
       historyProblem: storiesAllowed ? historyProblem : null,
       listError: storiesAllowed ? listError : null,
       districts,
@@ -1497,7 +1498,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       createStory,
       announce,
     }),
-    [hasCamera, leaveOut, leaveOutFootage, saveSender, cameraVideosNew, footageOf, shownItems, folders, feed, runs, reviewer, role, access, users, reporters, notice, setNotice, setUserRole, refresh, updateDraft, readStory, saveStory, ensureReporter, resetSlug, generateSlug, setReporter, setTags, tagChoices, eventChoices, tagsUi, approve, mergeStories, unmergeStory, districtFlags, setDistrict, districtChoices, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, filters, setFilters, kindCounts, historyLoading, listFor, historyProblem, listError, storiesAllowed, districts, recheckFootage, setFootage, browseFtp, searchFootage, searchFootageNew, cameraLook, cameraVideos, setCamera, createStory, announce, markRead, markUnread]
+    [hasCamera, leaveOut, leaveOutFootage, saveSender, cameraVideosNew, footageOf, shownItems, toReview, folders, feed, runs, reviewer, role, access, users, reporters, notice, setNotice, setUserRole, refresh, updateDraft, readStory, saveStory, ensureReporter, resetSlug, generateSlug, setReporter, setTags, tagChoices, eventChoices, tagsUi, approve, mergeStories, unmergeStory, districtFlags, setDistrict, districtChoices, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, filters, setFilters, kindCounts, historyLoading, listFor, historyProblem, listError, storiesAllowed, districts, recheckFootage, setFootage, browseFtp, searchFootage, searchFootageNew, cameraLook, cameraVideos, setCamera, createStory, announce, markRead, markUnread]
   );
 
   return <DeskContext.Provider value={value}>{children}</DeskContext.Provider>;

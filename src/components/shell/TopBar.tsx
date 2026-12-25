@@ -16,11 +16,12 @@ import { needsDecision } from "@/types/desk";
 
 export default function TopBar({ session, onLogout }: { session: Session; onLogout: () => void }) {
   const pathname = usePathname();
-  const { items, access } = useDesk();
+  const { items, access, toReview: today, historyLoading } = useDesk();
   const { mode, toggleTheme } = useThemeMode();
   const [accountAnchor, setAccountAnchor] = useState<HTMLElement | null>(null);
 
-  const toReview = items.filter(needsDecision).length;
+  // Today's waiting stories whatever the Intake filters show; nothing until they are all counted
+  const toReview = today ?? (historyLoading ? 0 : items.filter(needsDecision).length);
   const tabs = [
     { label: "Overview", Icon: LayoutDashboard, path: "/dashboard" },
     { label: "Intake", Icon: Inbox, path: "/inbox", badge: toReview },
