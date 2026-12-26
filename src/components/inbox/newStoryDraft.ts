@@ -199,13 +199,13 @@ export function onlyTyped(draft: NewStoryDraftState, edited: ReadonlySet<EditedF
 }
 
 /** What a generated slug was made from, apart from the story's words */
-export type SlugParts = Pick<NewStoryDraftState, "reporterId" | "location" | "visualType"> & { /** The code of a reporter being added */ newReporter?: string };
+export type SlugParts = Pick<NewStoryDraftState, "reporterId" | "location" | "visualType"> & { /** The code of a reporter being added, and their name */ newReporter?: string; newName?: string };
 
 /** The slug shown is the generated one, but the reporter, location or type is no longer the one in it */
 export const slugOutdated = (made: { slug: string; parts: SlugParts } | null, draft: SlugParts & { slug: string }): boolean =>
   !!made && made.slug === draft.slug
   && (made.parts.reporterId !== draft.reporterId || made.parts.location !== draft.location || made.parts.visualType !== draft.visualType
-    || (made.parts.newReporter ?? "") !== (draft.newReporter ?? ""));
+    || (made.parts.newReporter ?? "") !== (draft.newReporter ?? "") || (made.parts.newName ?? "") !== (draft.newName ?? ""));
 
 /** The text a slug is made from: an email's subject counts as well, as the headline the story will have */
 export function slugText(items: IntakeItem[], draft: NewStoryDraftState): string {

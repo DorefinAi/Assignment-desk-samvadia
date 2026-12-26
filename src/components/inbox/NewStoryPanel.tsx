@@ -434,7 +434,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
     if (missing.length) { setNeeded(true); setError(`Before Generate: ${missing.join(", ")}.`); return; }
     setNeeded(false);
     const ask = ++slugAsk.current;
-    const parts = { reporterId: draft.reporterId, location: slugLocation, visualType: draft.visualType, newReporter };
+    const parts = { reporterId: draft.reporterId, location: slugLocation, visualType: draft.visualType, newReporter, newName };
     setGenerating(true);
     setError(null); setCheck(null);
     try {
@@ -443,7 +443,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
       if (ask !== slugAsk.current || slugShown.current !== draft.slug) return;
       tried.current.push(next.slug);
       setMade({ ...next, parts });
-      setSlugNote(next.sharedCode ? { slug: next.slug, text: "Several reporters share this reporter's code, so it is not in the slug. Add the reporter's name at the end." } : null);
+      setSlugNote(null);
       mark("slug");
       patch({ slug: next.slug });
     } catch (cause) {
@@ -453,12 +453,12 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
     }
   };
   // The reporter, location or type is another one now, however it changed: the slug Generate made follows, same words
-  const outdated = !sending && slugOutdated(made, { ...draft, location: slugLocation, newReporter });
+  const outdated = !sending && slugOutdated(made, { ...draft, location: slugLocation, newReporter, newName });
   const { reporterId: slugReporter, visualType: slugType } = draft;
   useEffect(() => {
     if (!outdated || !made) return;
     let current = true;
-    const parts = { reporterId: slugReporter, location: slugLocation, visualType: slugType, newReporter };
+    const parts = { reporterId: slugReporter, location: slugLocation, visualType: slugType, newReporter, newName };
     // A moment later: a new name is typed letter by letter
     const timer = window.setTimeout(() => rebuildSlug({ ...parts, text: "", itemId: slugItem }, made.subject).then((again) => {
       if (!current) return;
@@ -472,7 +472,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
       setError("The slug could not follow the new reporter, location or type. Press Generate again.");
     }), 400);
     return () => { current = false; window.clearTimeout(timer); };
-  }, [outdated, made, slugReporter, slugLocation, newReporter, slugType, slugItem]);
+  }, [outdated, made, slugReporter, slugLocation, newReporter, newName, slugType, slugItem]);
 
   const namedIn = (from: IntakeItem[], own: ReadonlySet<EditedField>) => (own.has("reporter") && (draft.reporterId || draft.newName) ? null : from.map((one) => namedReporter(one, reporters, one.district?.code ?? "")).find(Boolean) ?? null);
   /** The fields from these messages. A message that names its reporter sets that one; the chat stays with who sent it */
@@ -705,11 +705,6 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
         reporterId = added.id;
         setDraft((current) => ({ ...current, reporterId: added.id, newName: "", subDistrict: undefined }));
         keepMore({ draft: { ...draft, reporterId: added.id, newName: "", subDistrict: undefined } });
-        if (made && draft.slug && added.slugCode.toUpperCase() !== reporterCode(draft.newName.trim(), reporters)) {
-          // Someone had that code before: the slug on screen ends in a name that is not this reporter's
-          setCheck(`The reporter is saved with the code ${added.slugCode}. Check the slug, then press Send to Octopus.`);
-          return;
-        }
       }
       if (!reporterId) throw new Error("Choose a reporter or use + Add reporter. Samvadia needs a saved reporter before it can file this story; your draft is unchanged.");
 

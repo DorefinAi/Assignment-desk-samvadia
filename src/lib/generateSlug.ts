@@ -9,6 +9,8 @@ export interface SlugRequest {
   visualType: string;
   /** The code of a reporter being added now; none is saved yet */
   newReporter?: string;
+  /** And their name: the slug ends with it */
+  newName?: string;
   /** The first message the story is made from: its day goes in the slug */
   itemId: string | null;
 }
@@ -19,16 +21,14 @@ export interface MadeSlug {
   subject: string;
   /** false: the model gave nothing, the rules alone made it */
   model: boolean;
-  /** Several reporters share this reporter's code: the slug ends without it, for the desk to write (owner, 26 Dec 2026) */
-  sharedCode?: boolean;
 }
 
-type Choice = { slug: string; subject: string; model: boolean; shared_code?: boolean };
-const made = (c: Choice): MadeSlug => ({ slug: c.slug, subject: c.subject, model: c.model, sharedCode: !!c.shared_code });
+type Choice = MadeSlug;
+const made = (c: Choice): MadeSlug => ({ slug: c.slug, subject: c.subject, model: c.model });
 
 const body = (r: SlugRequest) => ({
   text: r.text.slice(0, 21000), reporter_id: r.reporterId || null, city_code: r.location || null,
-  story_type: r.visualType || null, item_id: r.itemId, new_reporter: (!r.reporterId && r.newReporter) || null,
+  story_type: r.visualType || null, item_id: r.itemId, new_reporter: (!r.reporterId && r.newReporter) || null, new_reporter_name: (!r.reporterId && r.newName?.slice(0, 120)) || null,
 });
 
 /** Another slug than those in `tried`; an Error says in plain words why there is none */
