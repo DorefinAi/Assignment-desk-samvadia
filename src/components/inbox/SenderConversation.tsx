@@ -15,6 +15,7 @@ import SaveReporterDialog from "./SaveReporterDialog";
 import { useDesk } from "@/providers/DeskProvider";
 import { contactKey } from "@/providers/deskContext";
 import { useCan } from "@/hooks/useCan";
+import { IntakeItem } from "@/types/desk";
 import { useChatColors } from "./chatTheme";
 
 interface Props {
@@ -38,6 +39,10 @@ export default function SenderConversation({ group, onBack, highlight = "", view
   const [saving, setSaving] = useState(false);
   // Nobody in the reporter list has this number or address yet
   const unsaved = live && mayReview && !group.items.some((item) => (item.sentBy ? item.sentBy.id : item.reporterId)) ? group.items.find((item) => item.sender.contact && !item.mergedInto && !reporters.some((r) => r.contacts?.includes(contactKey(item.sender.contact)))) : undefined;
+  // In the list, but without a district: the same button, so the desk can fill it in (owner, 26 Dec 2026)
+  const ownerOf = (item: IntakeItem) => (item.source === "whatsapp" || item.source === "outlook") && item.sender.contact && !item.mergedInto ? reporters.find((r) => r.contacts?.includes(contactKey(item.sender.contact))) : undefined;
+  const unplaced = live && mayReview && !unsaved ? group.items.find((item) => { const owner = ownerOf(item); return !!owner && !owner.cityCode; }) : undefined;
+  const toSave = unsaved ?? unplaced;
   const stories = useMemo(() => [...group.items].reverse(), [group.items]);
   const timeline = useMemo(() => buildTimeline(stories), [stories]);
 
@@ -72,7 +77,7 @@ export default function SenderConversation({ group, onBack, highlight = "", view
           <Typography component="h2" ref={heading} tabIndex={-1} noWrap sx={{ fontSize: "0.9375rem", fontWeight: 600 }}>{latest.sender.name}{!email && latest.sender.role ? ` · ${latest.sender.role}` : ""}</Typography>
           <Typography noWrap sx={{ fontSize: "0.78125rem", color: c.meta }}>{[latest.sender.contact, latest.district?.name, group.sources.map((source) => SOURCE_META[source].label).join(" + "), plural(stories.length, "story", "stories")].filter(Boolean).join(" · ")}</Typography>
         </Box>
-        {unsaved && <Button size="small" variant="outlined" startIcon={<UserPlus size={14} />} aria-haspopup="dialog" onClick={() => setSaving(true)} sx={{ flexShrink: 0, borderColor: "divider", color: "text.primary", backgroundColor: c.bubble }}>Save reporter</Button>}
+        {toSave && <Button size="small" variant="outlined" startIcon={<UserPlus size={14} />} aria-haspopup="dialog" onClick={() => setSaving(true)} sx={{ flexShrink: 0, borderColor: "divider", color: "text.primary", backgroundColor: c.bubble }}>Save reporter</Button>}
       </Box>
       <Box
         ref={scroller}
@@ -91,7 +96,7 @@ export default function SenderConversation({ group, onBack, highlight = "", view
           </React.Fragment>
         ))}
       </Box>
-      {saving && unsaved && <SaveReporterDialog item={unsaved} onClose={() => setSaving(false)} />}
+      {saving && toSave && <SaveReporterDialog item={toSave} saved={unsaved ? undefined : ownerOf(toSave)} onClose={() => setSaving(false)} />}
     </Box>
   );
 }

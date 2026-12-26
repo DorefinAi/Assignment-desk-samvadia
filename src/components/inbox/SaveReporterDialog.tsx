@@ -6,20 +6,23 @@ import React, { useState } from "react";
 import { Autocomplete, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, TextField, ToggleButton, ToggleButtonGroup, Typography } from "@mui/material";
 import { useDesk } from "@/providers/DeskProvider";
 import { IntakeItem } from "@/types/desk";
+import { ReporterOption } from "@/providers/deskContext";
 import ReporterPicker from "./ReporterPicker";
 import SubDistrictField from "@/components/reporters/SubDistrictField";
 
 interface SaveReporterDialogProps {
   /** A message of theirs */
   item: IntakeItem;
+  /** Whose number or address it is, when they are in the list without a district: only the district is asked */
+  saved?: ReporterOption;
   onClose: () => void;
 }
 
-export default function SaveReporterDialog({ item, onClose }: SaveReporterDialogProps) {
+export default function SaveReporterDialog({ item, saved, onClose }: SaveReporterDialogProps) {
   const { reporters, districts, saveSender } = useDesk();
   const { contact, name: shown } = item.sender;
-  const [mode, setMode] = useState<"new" | "listed">("new");
-  const [reporterId, setReporterId] = useState("");
+  const [mode, setMode] = useState<"new" | "listed">(saved ? "listed" : "new");
+  const [reporterId, setReporterId] = useState(saved?.id ?? "");
   const [name, setName] = useState(shown === contact || shown === "Unknown sender" ? "" : shown);
   const [district, setDistrict] = useState(item.district?.code ?? "");
   const [subDistrict, setSubDistrict] = useState("");
@@ -50,11 +53,13 @@ export default function SaveReporterDialog({ item, onClose }: SaveReporterDialog
         <DialogTitle id="save-reporter-title" sx={{ fontSize: "1rem", fontWeight: 600, pb: 0.5 }}>Save reporter</DialogTitle>
         <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
           <Typography sx={{ fontSize: "0.8125rem", color: "text.secondary", overflowWrap: "anywhere" }}>Messages from <Box component="strong" sx={{ color: "text.primary" }}>{contact}</Box> will carry this reporter&apos;s name and district.</Typography>
-          <ToggleButtonGroup exclusive fullWidth size="small" value={mode} disabled={busy} aria-label="Reporter" onChange={(_, next: "new" | "listed" | null) => { if (next) { setMode(next); setTried(false); setError(null); } }}>
+          {!saved && <ToggleButtonGroup exclusive fullWidth size="small" value={mode} disabled={busy} aria-label="Reporter" onChange={(_, next: "new" | "listed" | null) => { if (next) { setMode(next); setTried(false); setError(null); } }}>
             <ToggleButton value="new" sx={{ textTransform: "none" }}>New reporter</ToggleButton>
             <ToggleButton value="listed" sx={{ textTransform: "none" }}>Already in the list</ToggleButton>
-          </ToggleButtonGroup>
-          {listed ? (
+          </ToggleButtonGroup>}
+          {saved ? (
+            <TextField fullWidth size="small" label="Name" value={saved.name} disabled />
+          ) : listed ? (
             <ReporterPicker reporters={reporters} value={reporterId} onReporter={setReporterId} disabled={busy} required error={tried ? reporterProblem : null} />
           ) : (
             <TextField autoFocus fullWidth size="small" label="Name" required value={name} disabled={busy} onChange={(e) => setName(e.target.value)} error={tried && !!nameProblem} helperText={tried ? nameProblem : undefined} slotProps={{ htmlInput: { maxLength: 120 } }} />

@@ -1362,7 +1362,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     }
     const option = reporterOption(toReporter(saved.reporter));
     setReporters((list) => [...list.filter((r) => r.id !== option.id), option]);
-    if (!quiet) setNotice(`${option.name} is saved. Their next messages${saved.stories ? ` and ${saved.stories} waiting ${saved.stories === 1 ? "story" : "stories"}` : ""} carry this name.`, "success");
+    if (!quiet) setNotice(`${option.name} is saved. Their next messages${saved.stories ? ` and ${saved.stories} waiting ${saved.stories === 1 ? "story" : "stories"}` : ""} carry this name and district.`, "success");
     void load();
     return null;
   }, [reporters, setNotice, load]);
