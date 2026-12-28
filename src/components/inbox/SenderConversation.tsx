@@ -72,7 +72,7 @@ export default function SenderConversation({ group, onBack, highlight = "", view
     <Box ref={setPane} sx={{ position: "relative", display: "flex", flexDirection: "column", height: "100%", minHeight: 0, minWidth: 0 }}>
       <Box component="header" sx={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 1.5, minHeight: 60, px: 2, py: 1, backgroundColor: c.bar, borderBottom: "1px solid", borderColor: c.line }}>
         {onBack && <IconButton onClick={onBack} aria-label="Back to intake" sx={{ ml: -1 }}><ArrowLeft size={18} /></IconButton>}
-        <ChatAvatar item={latest} size={40} />
+        <ChatAvatar item={latest} size={40} sources={group.sources} />
         <Box sx={{ minWidth: 0, flex: 1 }}>
           <Typography component="h2" ref={heading} tabIndex={-1} noWrap sx={{ fontSize: "0.9375rem", fontWeight: 600 }}>{latest.sender.name}{!email && latest.sender.role ? ` · ${latest.sender.role}` : ""}</Typography>
           <Typography noWrap sx={{ fontSize: "0.78125rem", color: c.meta }}>{[latest.sender.contact, latest.district?.name, group.sources.map((source) => SOURCE_META[source].label).join(" + "), plural(stories.length, "story", "stories")].filter(Boolean).join(" · ")}</Typography>

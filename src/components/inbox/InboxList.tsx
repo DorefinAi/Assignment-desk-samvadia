@@ -159,20 +159,16 @@ const Row = React.memo(function Row({ group, active, time, c, onSelect, onMenu }
         "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: "-2px" },
       }}
     >
-      <ChatAvatar item={item} size={50} />
+      <ChatAvatar item={item} size={50} sources={group.sources} />
       <Box sx={{ minWidth: 0, flex: 1 }}>
         <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 0.25 }}>
           <Typography sx={{ fontSize: "1rem", fontWeight: unread ? 700 : 400, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             {item.sender.name}
           </Typography>
-          {/* An unknown sender: one red mark, the rest on hover (owner, 28 Dec 2026). The picture shows WhatsApp or Outlook */}
-          {item.reporterId ? <Box component="span" sx={{ display: "inline-flex", alignItems: "center", gap: 0.375, flexShrink: 0 }}>
-            {group.sources.map((source) => {
-              const meta = SOURCE_META[source];
-              return <Box component="span" key={source} title={meta.label} sx={{ display: "inline-flex", color: meta.color }}><meta.Icon size={14} color={meta.color} /></Box>;
-            })}
-          </Box> : (
-            <Tooltip title={`Unknown sender · ${group.sources.map((source) => SOURCE_META[source].label).join(", ")}`}>
+          {/* Where the news came from is on the picture (owner, 28 Dec 2026); said here for a screen reader */}
+          <Box component="span" sx={srOnly}>{group.sources.map((source) => SOURCE_META[source].label).join(", ")}</Box>
+          {!item.reporterId && (
+            <Tooltip title="Unknown sender">
               <Box component="span" role="img" aria-label="Unknown sender" sx={{ display: "inline-flex", flexShrink: 0, color: "error.main" }}><CircleAlert size={15} aria-hidden /></Box>
             </Tooltip>
           )}
