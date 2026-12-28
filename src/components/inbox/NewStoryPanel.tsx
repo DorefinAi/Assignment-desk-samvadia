@@ -41,7 +41,8 @@ import { saveFolder } from "./saveFolder";
 import { putBack, cameraToLink, cameraToTakeOff, EditedField, EMPTY_NEW_STORY, filesToLeaveOut, fillFromMessages, footageToLeaveOut, isFootageOff, isLeftOut, missingParts, NewStoryDraftState, mergedAs, refill, sameSender, sendProblem, slugAfterReporter, SlugParts, slugOutdated, slugText, takeLatest, unchanged, wantedDraft } from "./newStoryDraft";
 
 type UploadState = "pending" | "uploading" | "done" | "failed";
-type Row = { key: string; file: File; state: UploadState; progress: number; message?: string; uploadId: string | null; removing?: boolean };
+/** `again`: one of the files that had to be attached again. Taken off, it is owed again */
+type Row = { key: string; file: File; state: UploadState; progress: number; message?: string; uploadId: string | null; removing?: boolean; again?: boolean };
 
 function UploadRow({ row, disabled, onRetry, onRemove }: { row: Row; disabled: boolean; onRetry: () => void; onRemove: () => void }) {
   const Icon = KIND_ICON[fileKind(row.file.name)];
@@ -402,7 +403,10 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
   const mark = (field: EditedField) => { setError(null); setEdited((current) => new Set(current).add(field)); };
   const patch = (next: Partial<NewStoryDraftState>) => setDraft((current) => ({ ...current, ...next }));
 
+  /** Goes up when the editor is emptied: an answer still on its way is about the story before */
+  const round = useRef(0);
   const clear = useCallback(() => {
+    round.current += 1;
     linkedHere.current = [];
     setAsk(null);
     setDraft(EMPTY_NEW_STORY);
@@ -611,14 +615,16 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
     if (wrongType) setRefusal({ text: wrongType });
     const here = new Set(rows.map((row) => fileKey(row.file)));
     const came = new Set(files.filter((file) => isAllowedFile(file.name)).map(fileKey).filter((key) => !here.has(key))).size;
-    if (came) setOwed((n) => Math.max(0, n - came));
+    const paid = Math.min(owed, came);
+    if (paid) setOwed(owed - paid);
     setRows((current) => {
       const next = [...current];
+      let again = paid;
       const existing = new Set(next.map((row) => fileKey(row.file)));
       for (const file of files) {
         const key = fileKey(file);
         if (isAllowedFile(file.name) && !existing.has(key)) {
-          next.push({ key: `${++fileSeq.current}-${key}`, file, state: "pending", progress: 0, uploadId: null });
+          next.push({ key: `${++fileSeq.current}-${key}`, file, state: "pending", progress: 0, uploadId: null, again: again-- > 0 });
           existing.add(key);
         }
       }
@@ -648,6 +654,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
 
   const removeRow = async (row: Row) => {
     if (row.state === "done" || row.removing) return;
+    const here = round.current;
     if (row.uploadId) {
       setRows((current) => current.map((r) => r.key === row.key ? { ...r, removing: true } : r));
       const out = await cancelUpload(deskUploadHttp, row.uploadId);
@@ -657,6 +664,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
       }
     }
     setRows((current) => current.filter((r) => r.key !== row.key));
+    if (row.again && here === round.current) setOwed((n) => n + 1);
   };
   const discard = () => {
     cancelUploadsQuietly(deskUploadHttp, rows.flatMap((row) => (row.uploadId && row.state !== "done" ? [row.uploadId] : [])));
@@ -957,7 +965,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
     }
   };
 
-  const dirty = dropped.length > 0 || rows.length > 0 || !!draft.slug || !!draft.story || !!draft.reporterId || !!draft.newName || !!draft.footagePath || !!draft.camera?.length
+  const dirty = dropped.length > 0 || rows.length > 0 || owed > 0 || !!draft.slug || !!draft.story || !!draft.reporterId || !!draft.newName || !!draft.footagePath || !!draft.camera?.length
     || !!draft.visualType || !!draft.location || !!draft.category || draft.priority !== "normal";
   const disabled = sending || !allowed || !restored;
   const refusal = refused?.next ? refused : null;
