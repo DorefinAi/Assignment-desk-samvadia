@@ -84,7 +84,7 @@ const forPanel = (types: readonly string[]) => types.includes(STORY_DRAG) || typ
 
 /** The toast about a Send that failed after the desk left the page. Outlives the panel: the next try takes it down */
 let awayToast = 0;
-const attachAgain = (files: number) => (files > 0 ? { text: `Your draft is back. ${files === 1 ? "One attached file" : `${files} attached files`} must be attached again.`, files } : null);
+const fileKey = (file: File) => `${file.name}:${file.size}:${file.lastModified}`;
 
 export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel = "Back to reporters" }: { /** A story sent here by its Add button; n makes a second press count */ incoming?: { id: string; n: number } | null; onCreated: (id: string) => void; onBack?: () => void; backLabel?: string }) {
   const desk = useDesk();
@@ -113,8 +113,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
   const noDistrict = mayHaveNone && noDistrictPicked; // a draft kept from before the rule changed is asked again
   const [suggestions, setSuggestions] = useState<FootageHit[]>([]);
   const [searchingFtp, setSearchingFtp] = useState(false);
-  /** `files`: how many files are still to be attached again */
-  const [check, setCheckNote] = useState<{ text: string; files?: number } | null>(null);
+  const [check, setCheckNote] = useState<{ text: string } | null>(null);
   const setCheck = useCallback((text: string | null) => setCheckNote(text ? { text } : null), []);
   /** Why a dropped message was not taken. `next`: the story to start afresh with */
   const [refused, setRefusal] = useState<{ text: string; next?: IntakeItem; done?: boolean } | null>(null);
@@ -131,6 +130,13 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
     const id = announce(check.text, "attention");
     return () => dismissNotice(id);
   }, [check, announce, dismissNotice]);
+  /** Files of a draft read back that are still to be attached again: kept with the draft until they are */
+  const [owed, setOwed] = useState(0);
+  useEffect(() => {
+    if (!owed) return;
+    const id = announce(`Your draft is back. ${owed === 1 ? "One attached file" : `${owed} attached files`} must be attached again.`, "attention");
+    return () => dismissNotice(id);
+  }, [owed, announce, dismissNotice]);
   useEffect(() => { if (refused && !refused.next) announce(refused.text, refused.done ? "success" : "warning"); }, [refused, announce]);
   /** The slug Generate made, while it is the one shown: a changed reporter, location or type changes that part of it */
   const [made, setMade] = useState<(MadeSlug & { parts: SlugParts }) | null>(null);
@@ -386,7 +392,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
       linkedHere.current = back.linkedHere;
       approving.current = back.approving;
       if (back.target) { targetId.current = back.target; setTarget(back.target); setServerAttached(true); }
-      if (back.files) setCheckNote(attachAgain(back.files));
+      setOwed(back.files);
     }
     setRestored(true);
     /* eslint-enable react-hooks/set-state-in-effect */
@@ -402,6 +408,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
     setDraft(EMPTY_NEW_STORY);
     setDropped([]);
     setRows([]);
+    setOwed(0);
     setSuggestions([]);
     setError(null);
     setServerAttached(false);
@@ -602,13 +609,14 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
     const files = Array.from(list);
     const wrongType = refusedFilesMessage(files.filter((file) => !isAllowedFile(file.name)).map((file) => file.name));
     if (wrongType) setRefusal({ text: wrongType });
-    const came = files.filter((file) => isAllowedFile(file.name)).length;
-    if (came) setCheckNote((note) => (note?.files ? attachAgain(note.files - came) : note));
+    const here = new Set(rows.map((row) => fileKey(row.file)));
+    const came = new Set(files.filter((file) => isAllowedFile(file.name)).map(fileKey).filter((key) => !here.has(key))).size;
+    if (came) setOwed((n) => Math.max(0, n - came));
     setRows((current) => {
       const next = [...current];
-      const existing = new Set(next.map((row) => `${row.file.name}:${row.file.size}:${row.file.lastModified}`));
+      const existing = new Set(next.map((row) => fileKey(row.file)));
       for (const file of files) {
-        const key = `${file.name}:${file.size}:${file.lastModified}`;
+        const key = fileKey(file);
         if (isAllowedFile(file.name) && !existing.has(key)) {
           next.push({ key: `${++fileSeq.current}-${key}`, file, state: "pending", progress: 0, uploadId: null });
           existing.add(key);
@@ -979,8 +987,8 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
   const waitingFiles = rows.filter((row) => row.state !== "done").length;
   useEffect(() => {
     if (!restored) return;
-    keep(dirty ? { who: reviewer, draft, edited: [...edited], dropped, seen: seen.current, ownFiles: ownFiles.current, linkedHere: linkedHere.current, approving: approving.current, made, target, clientId: clientId.current, filing: filingDistrict, pinned: pinned.current, mine, noDistrict, named, linkSender, files: waitingFiles } : null);
-  }, [restored, keep, dirty, reviewer, draft, edited, dropped, made, target, filingDistrict, mine, noDistrict, named, linkSender, waitingFiles]);
+    keep(dirty ? { who: reviewer, draft, edited: [...edited], dropped, seen: seen.current, ownFiles: ownFiles.current, linkedHere: linkedHere.current, approving: approving.current, made, target, clientId: clientId.current, filing: filingDistrict, pinned: pinned.current, mine, noDistrict, named, linkSender, files: waitingFiles + owed } : null);
+  }, [restored, keep, dirty, reviewer, draft, edited, dropped, made, target, filingDistrict, mine, noDistrict, named, linkSender, waitingFiles, owed]);
 
   return (
     <Box
