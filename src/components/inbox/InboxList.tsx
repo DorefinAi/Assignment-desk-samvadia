@@ -4,8 +4,8 @@
 // bar above on a computer, passed in as `header` on a phone. A story with messages this user hasn't read
 // shows WhatsApp's green count; right-click (or the menu key / Shift+F10) on a row opens a small menu for it.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Box, Button, ListItemIcon, ListItemText, Menu, MenuItem, Snackbar, Typography } from "@mui/material";
-import { Copy, ExternalLink, Mail, MailOpen } from "lucide-react";
+import { Box, Button, ListItemIcon, ListItemText, Menu, MenuItem, Snackbar, Tooltip, Typography } from "@mui/material";
+import { CircleAlert, Copy, ExternalLink, Mail, MailOpen } from "lucide-react";
 import { IntakeItem, Source } from "@/types/desk";
 import { useNow } from "@/hooks/useNow";
 import { EmptyState, SOURCE_META, timeAgo } from "@/components/common/shared";
@@ -165,16 +165,16 @@ const Row = React.memo(function Row({ group, active, time, c, onSelect, onMenu }
           <Typography sx={{ fontSize: "1rem", fontWeight: unread ? 700 : 400, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             {item.sender.name}
           </Typography>
-          <Box component="span" sx={{ display: "inline-flex", alignItems: "center", gap: 0.375, flexShrink: 0 }}>
+          {/* An unknown sender: one red mark, the rest on hover (owner, 28 Dec 2026). The picture shows WhatsApp or Outlook */}
+          {item.reporterId ? <Box component="span" sx={{ display: "inline-flex", alignItems: "center", gap: 0.375, flexShrink: 0 }}>
             {group.sources.map((source) => {
               const meta = SOURCE_META[source];
               return <Box component="span" key={source} title={meta.label} sx={{ display: "inline-flex", color: meta.color }}><meta.Icon size={14} color={meta.color} /></Box>;
             })}
-          </Box>
-          {!item.reporterId && (
-            <Box component="span" sx={{ flexShrink: 0, px: 0.75, height: 18, display: "inline-flex", alignItems: "center", borderRadius: "6px", border: "1px solid", borderColor: "divider", color: c.meta, fontSize: "0.6875rem", fontWeight: 600 }}>
-              Unknown sender
-            </Box>
+          </Box> : (
+            <Tooltip title={`Unknown sender · ${group.sources.map((source) => SOURCE_META[source].label).join(", ")}`}>
+              <Box component="span" role="img" aria-label="Unknown sender" sx={{ display: "inline-flex", flexShrink: 0, color: "error.main" }}><CircleAlert size={15} aria-hidden /></Box>
+            </Tooltip>
           )}
           <Typography sx={{ fontSize: "0.7rem", color: unread ? c.unread : c.meta, fontWeight: unread ? 600 : 400, flexShrink: 0 }}>{time}</Typography>
         </Box>

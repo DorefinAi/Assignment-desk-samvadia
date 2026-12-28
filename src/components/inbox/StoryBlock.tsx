@@ -22,6 +22,7 @@ import CameraPanel from "./CameraPanel";
 import { changesIn } from "./selectionReview";
 import FootagePanel from "./FootagePanel";
 import StoryTags from "./StoryTags";
+import HintMark from "./HintMark";
 import DistrictLine from "./DistrictLine";
 import { DRAFT_REMOVE, inKeptDraft } from "./draftKeep";
 import RejectDialog from "./RejectDialog";
@@ -150,18 +151,20 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
   const quiet = { borderColor: "divider", color: "text.primary", backgroundColor: c.bubble, height: 30, fontSize: "0.75rem" };
   const small = { height: 30, fontSize: "0.75rem" };
   const onRetry = canReview ? (id: string) => desk.retryDownload(item.id, id) : undefined;
+  /** Why it cannot go yet. The mark says this whatever the story's state, held included */
+  const trouble = problem ?? (failed > 0 ? `${failed} ${failed === 1 ? "file" : "files"} failed to download.` : null);
   const hint = !canReview
     ? "View only."
     : sentBack
       ? "Sent back to the reporter."
       : item.reviewState === "held"
         ? "On hold."
-        : (decidable || unsaved) && (problem || failed > 0)
-          ? (problem ?? `${failed} ${failed === 1 ? "file" : "files"} failed to download.`)
+        : (decidable || unsaved) && trouble
+          ? trouble
           : item.stage === "published" && entry?.updatedAt && !entry.pulledAt
             ? "Update sent. Octopus picks it up on its next read."
             : null;
-  const warn = canReview && (decidable || unsaved) && (problem || failed > 0);
+  const warn = canReview && (decidable || unsaved) && !!trouble;
 
   const atBox = (element: HTMLElement) => {
     if (!available) return;
@@ -226,7 +229,10 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
         <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}>
           <SourceTag source={item.source} c={c} />
           {slug && <Typography title={`Slug ${slug}`} sx={{ flex: 1, minWidth: 0, fontFamily: MONO, fontSize: "0.8125rem", lineHeight: 1.35, fontWeight: 700, overflowWrap: "anywhere" }}>{slug}</Typography>}
-          <Typography component="span" sx={{ flexShrink: 0, ml: "auto", fontSize: "0.6875rem", fontWeight: 600, color: item.stage === "new" ? "#C2410C" : item.stage === "published" ? "success.main" : item.stage === "rejected" ? "error.main" : "text.primary" }}>
+          {!!slug || <Box sx={{ flex: 1 }} />}
+          {/* Why the story cannot go yet, on hover. A story whose files were not saved says it in words, below */}
+          {warn && trouble && !unsaved && <HintMark text={trouble} label="Before this story can go" color="error.main" />}
+          <Typography component="span" sx={{ flexShrink: 0, fontSize: "0.6875rem", fontWeight: 600, color: item.stage === "new" ? "#C2410C" : item.stage === "published" ? "success.main" : item.stage === "rejected" ? "error.main" : "text.primary" }}>
             {busy && <CircularProgress size={9} color="inherit" sx={{ mr: 0.5, verticalAlign: "-1px" }} />}
             {status}
           </Typography>
@@ -269,7 +275,7 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
         </Box>
       )}
 
-      {warn && hint && <Typography sx={{ px: 1.75, py: 0.75, ...note, color: "#C2410C" }}>{hint}</Typography>}
+      {warn && hint && unsaved && <Typography sx={{ px: 1.75, py: 0.75, ...note, color: "#C2410C" }}>{hint}</Typography>}
 
       {/* Keep the existing filed-story tools; intake decisions live below the chat. */}
       {item.stage === "published" && (canSeeFtp || canManageFeed) && <Box role="group" aria-label="Story actions" sx={{ display: "flex", alignItems: "center", justifyContent: "flex-end", flexWrap: "wrap", gap: 0.75, px: 1.5, py: 1 }}>

@@ -4,9 +4,10 @@
 // then the files. A backend that makes previews also sends a still and a viewer copy per file: those show as
 // chat-style tiles that open the shared MediaViewer, and the plain file list folds away under them.
 // Only shown when the backend sends `footage`.
+import HintMark from "./HintMark";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Box, Button, CircularProgress, IconButton, Tooltip, Typography } from "@mui/material";
-import { CircleAlert, Check, ChevronDown, Copy, File, FileImage, FileVideo, FolderSearch, ImageOff, RefreshCw, VideoOff } from "lucide-react";
+import { Check, ChevronDown, Copy, File, FileImage, FileVideo, FolderSearch, ImageOff, RefreshCw, VideoOff } from "lucide-react";
 import { Attachment, Footage, FootageFile, IntakeItem } from "@/types/desk";
 import { istClock, istStamp } from "@/lib/ist";
 import { MONO } from "@/components/common/shared";
@@ -167,7 +168,7 @@ function hint(item: IntakeItem, f: Footage): string | null {
   const until = f.waitUntil ? istClock(f.waitUntil) : null;
   switch (f.status) {
     case "not_checked":
-      return !item.reporterSlug || !item.district ? "No slug to search with yet. Pick the folder if there is footage." : "Not checked yet.";
+      return !item.reporterSlug || !item.district ? "No slug, so no folder was searched. Pick the folder if there is footage." : "Not checked yet.";
     case "waiting":
       return f.path ? null : `Looking on the FTP for a folder that matches the slug${until ? `. Gives up at ${until}` : ""}.`;
     case "not_found":
@@ -179,18 +180,6 @@ function hint(item: IntakeItem, f: Footage): string | null {
     default:
       return null;
   }
-}
-
-/** A small "!": what the search found and when it last looked, on hover, focus or a click (owner, 28 Dec 2026) */
-function AboutButton({ text, color }: { text: string; color: string }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <Tooltip title={text} describeChild open={open} onOpen={() => setOpen(true)} onClose={() => setOpen(false)}>
-      <IconButton size="small" aria-label="About this footage" onClick={() => setOpen(true)} sx={{ p: 0.375, color }}>
-        <CircleAlert size={16} aria-hidden />
-      </IconButton>
-    </Tooltip>
-  );
 }
 
 export default function FootagePanel({ item, footage, meta, onRecheck, onPick, viewerContainer, sx, flat = false, compact = false, camera, cameraCount = 0 }: FootagePanelProps) {
@@ -212,7 +201,8 @@ export default function FootagePanel({ item, footage, meta, onRecheck, onPick, v
     if (!onRecheck) return;
     setChecking(true);
     try {
-      await onRecheck();
+      // One whole turn at least, or a quick answer looks like a press that did nothing
+      await Promise.all([onRecheck(), new Promise((done) => setTimeout(done, 900))]);
     } finally {
       setChecking(false);
     }
@@ -269,18 +259,18 @@ export default function FootagePanel({ item, footage, meta, onRecheck, onPick, v
         <Typography id={`footage-${item.id}`} component="h3" sx={{ fontSize: compact ? "0.8125rem" : "0.875rem", fontWeight: 600 }}>
           Footage
         </Typography>
-        {(cameraCount === 0 || footage.path) && <FootageTag footage={footage} />}
+        {(cameraCount === 0 || footage.path) && footage.status !== "not_checked" && <FootageTag footage={footage} />}
         {(files.length > 0 || cameraCount > 0) && <Typography component="span" sx={{ fontSize: "0.75rem", color: meta }}>
           {[files.length > 0 ? `${files.length} on drive 20` : "", cameraCount > 0 ? `${cameraCount} on drive 19` : ""].filter(Boolean).join(" · ")}
         </Typography>}
         {failedPreviews > 0 && <Typography component="span" sx={{ fontSize: "0.75rem", color: "error.main" }}>{failedPreviews} without a preview</Typography>}
-        {about && <AboutButton text={about} color={footage.status === "not_found" ? "warning.main" : meta} />}
+        {about && <HintMark triangle text={about} label="About this footage" color={footage.status === "not_found" ? "error.main" : footage.status === "not_checked" ? "warning.main" : meta} />}
         <Box sx={{ flex: 1 }} />
         {onRecheck && (
           <Tooltip title={checking ? "Fetching" : "Re-fetch"}>
             <Box component="span" sx={{ display: "inline-flex" }}>
               <IconButton size="small" onClick={recheck} disabled={checking} aria-label={checking ? "Fetching" : "Re-fetch"} sx={{ width: 32, height: 32, border: "1px solid", borderRadius: "8px", ...quietButton }}>
-                {checking ? <CircularProgress size={14} color="inherit" /> : <RefreshCw size={15} />}
+                <Box component={RefreshCw} size={15} aria-hidden sx={checking ? { animation: "refetch-turn 0.9s linear infinite", "@keyframes refetch-turn": { to: { transform: "rotate(360deg)" } }, "@media (prefers-reduced-motion: reduce)": { animationDuration: "3s" } } : undefined} />
               </IconButton>
             </Box>
           </Tooltip>
