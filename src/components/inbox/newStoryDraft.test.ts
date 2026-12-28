@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { IntakeItem, StoryDraft } from "@/types/desk";
-import { cameraToLink, cameraToTakeOff, EditedField, EMPTY_NEW_STORY, filesToLeaveOut, fillFromMessages, footageToLeaveOut, isFootageOff, isLeftOut, mergedAs, missingParts, slugAfterReporter, onlyTyped, refill, sameSender, sendProblem, slugOutdated, slugText, takeLatest, unchanged, wantedDraft } from "./newStoryDraft";
+import { putBack, cameraToLink, cameraToTakeOff, EditedField, EMPTY_NEW_STORY, filesToLeaveOut, fillFromMessages, footageToLeaveOut, isFootageOff, isLeftOut, mergedAs, missingParts, slugAfterReporter, onlyTyped, refill, sameSender, sendProblem, slugOutdated, slugText, takeLatest, unchanged, wantedDraft } from "./newStoryDraft";
 import { reviewPatch } from "./selectionReview";
 import { activeSenderKey, groupBySender } from "./senderGroups";
 
@@ -268,6 +268,33 @@ test("a story looked for again since loses its no-footage mark; the desk's own X
   const off = takeLatest(shown({ noFootage: true, footagePath: null }), story("a", A, {}, found), story("a", A, { category: "Crime" }, found)).draft;
   assert.equal(off.noFootage, true);
   assert.equal(off.footagePath, null);
+});
+
+test("a message added once more brings back only what was taken off it", () => {
+  const item = story("a", A, {}, { attachments: [{ id: "f1" }, { id: "f2" }, { id: "f3", leftOut: true }] as never });
+  const back = putBack(shown({ leftOut: { f2: true, other: true } }), item);
+  assert.equal(back.count, 2);
+  assert.deepEqual(back.draft.leftOut, { f2: false, f3: false, other: true });
+  assert.equal(putBack(back.draft, item).count, 0);
+});
+
+test("a message added once more brings back its FTP footage, only while its folder is in the story", () => {
+  const footage = { path: "Kota/RAID", files: [{ name: "a.mp4" }, { name: "b.mp4" }], leftOut: ["b.mp4"] };
+  const item = story("a", A, {}, { attachments: [], footage } as never);
+  const back = putBack(shown({ footagePath: "Kota/RAID" }), item);
+  assert.equal(back.count, 1);
+  assert.equal(putBack(back.draft, item).count, 0);
+  assert.equal(putBack(shown({ footagePath: null }), item).count, 0);
+});
+
+test("a camera video a failed Send took off already is linked again", () => {
+  const video = { path: "cam/a.mp4", name: "a.mp4" };
+  const was = story("a", A, {}, { attachments: [], camera: [video] } as never);
+  const now = story("a", A, {}, { attachments: [], camera: [] } as never);
+  const back = putBack(shown({ cameraOff: ["cam/a.mp4"] }), now, was);
+  assert.equal(back.count, 1);
+  assert.deepEqual([back.draft.cameraOff, back.draft.camera], [[], [video]]);
+  assert.equal(putBack(shown({ cameraOff: ["cam/a.mp4"] }), was).draft.camera?.length ?? 0, 0);
 });
 
 test("a draft whose reporter was emptied takes the reporter of a known reporter's message (owner, 26 Dec 2026)", () => {

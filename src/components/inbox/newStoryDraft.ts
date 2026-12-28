@@ -161,6 +161,22 @@ export function refill(draft: NewStoryDraftState, was: IntakeItem[], next: Intak
 export const cameraToLink = (draft: Pick<NewStoryDraftState, "camera">, item: Pick<IntakeItem, "camera">): CameraVideo[] =>
   (draft.camera ?? []).filter((video) => !item.camera?.some((link) => link.path === video.path));
 
+/** The message is added once more: what was taken off it comes back, by each file's own id (owner, 28 Dec 2026).
+ *  `was`: the message as it was added. A Send that failed half way may have taken its camera video off already: it is linked again */
+export function putBack(draft: NewStoryDraftState, item: IntakeItem, was: IntakeItem = item): { draft: NewStoryDraftState; count: number } {
+  const files = item.attachments.filter((file) => isLeftOut(draft, file)).map((file) => file.id);
+  const videos = [...(item.camera ?? []), ...(was.camera ?? [])];
+  const cameras = (draft.cameraOff ?? []).filter((path) => videos.some((video) => video.path === path));
+  const again = (was.camera ?? []).filter((video) => cameras.includes(video.path) && !item.camera?.some((link) => link.path === video.path) && !draft.camera?.some((pick) => pick.path === video.path));
+  // Its FTP folder's files too, while that folder is the one in the story
+  const { footage } = item;
+  const ftp = footage?.path && footage.path === draft.footagePath ? (footage.files ?? []).filter((file) => isFootageOff(draft, footage, file.name)).map((file) => inFolder(footage.path ?? "", file.name)) : [];
+  return {
+    draft: { ...draft, leftOut: { ...draft.leftOut, ...Object.fromEntries(files.map((id) => [id, false])) }, footageOff: { ...draft.footageOff, ...Object.fromEntries(ftp.map((path) => [path, false])) }, cameraOff: draft.cameraOff?.filter((path) => !cameras.includes(path)), ...(again.length > 0 && { camera: [...(draft.camera ?? []), ...again] }) },
+    count: files.length + cameras.length + ftp.length,
+  };
+}
+
 /** Is this file staying out of the story? The desk's own choice, or what Samvadia has */
 export const isLeftOut = (draft: Pick<NewStoryDraftState, "leftOut">, file: Pick<Attachment, "id" | "leftOut">) => draft.leftOut?.[file.id] ?? !!file.leftOut;
 
