@@ -9,7 +9,8 @@ import { buildSlug, dayOf, LOCATIONS, relocateSlug, slugError, uniqueSlug } from
 import { Access, assignableRoles, canManageUser, Role, ROLE_META } from "@/lib/rbac";
 import { DeskUser, USERS } from "@/data/users";
 import { apiEnabled } from "@/lib/api";
-import { DeskContext, DeskContextValue, NoticeTone, RefreshResult, ReporterOption } from "./deskContext";
+import { addNotice, Notice, NoticeTone } from "@/lib/notices";
+import { DeskContext, DeskContextValue, RefreshResult, ReporterOption } from "./deskContext";
 import { reporterCode } from "@/lib/storyEntry";
 import ApiDeskProvider from "./ApiDeskProvider";
 
@@ -72,8 +73,14 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
   // The signed-in user shows with the role they signed in as
   const [users, setUsers] = useState<DeskUser[]>(() => USERS.map((u) => (u.username === reviewer ? { ...u, role } : u)));
   // The desk notice: on demo data only merge and un-merge results use it (as with the backend, review R6)
-  const [notice, setNotice] = useState<{ text: string; tone: NoticeTone; id: number } | null>(null);
+  const [notices, setNotices] = useState<Notice[]>([]);
   const noticeCount = useRef(0);
+  const announce = useCallback((text: string, tone: NoticeTone = "success") => {
+    const id = ++noticeCount.current;
+    setNotices((list) => addNotice(list, { id, text, tone }));
+    return id;
+  }, []);
+  const dismissNotice = useCallback((id: number) => setNotices((list) => list.filter((one) => one.id !== id)), []);
   const queue = useRef({ whatsapp: INCOMING.filter((s) => s.source === "whatsapp"), outlook: INCOMING.filter((s) => s.source === "outlook") });
   const refreshes = useRef(0);
 
@@ -298,9 +305,9 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
   // ─── Merge (module B), in memory as the backend does it ────────────────────
 
   const report = useCallback((outcome: MergeOutcome): MergeOutcome => {
-    setNotice({ text: outcome.message, tone: outcome.ok ? "success" : "warning", id: ++noticeCount.current });
+    announce(outcome.message, outcome.ok ? "success" : "warning");
     return outcome;
-  }, []);
+  }, [announce]);
 
   const mergeOnce = useCallback(async (ids: string[]): Promise<MergeOutcome> => {
     const unique = [...new Set(ids)];
@@ -415,10 +422,8 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
       users,
       reporters,
       live: false,
-      notice: notice?.text ?? null,
-      noticeTone: notice?.tone ?? "warning",
-      noticeId: notice?.id ?? 0,
-      dismissNotice: () => setNotice(null),
+      notices,
+      dismissNotice,
       setReporter: () => {},
       setTags: () => Promise.resolve({ error: "Story tags need the backend.", stale: false }),
       tagsUi: false,
@@ -477,11 +482,11 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
       cameraVideosNew: () => Promise.reject(new Error("The camera drive needs the backend.")),
       footageOf: () => Promise.reject(new Error("The FTP needs the backend.")),
       searchFootageNew: () => Promise.reject(new Error("The FTP needs the backend.")),
-      announce: (text: string, tone: NoticeTone = "success") => setNotice({ text, tone, id: ++noticeCount.current }),
+      announce,
       markRead,
       markUnread,
     }),
-    [state, shownItems, notice, filters, setFilters, reporters, ensureReporter, reviewer, role, access, users, setUserRole, refresh, updateDraft, resetSlug, generateSlug, applyAi, cycleAiHeadline, approve, merge, unmerge, setDistrict, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, markRead, markUnread]
+    [state, shownItems, notices, dismissNotice, announce, filters, setFilters, reporters, ensureReporter, reviewer, role, access, users, setUserRole, refresh, updateDraft, resetSlug, generateSlug, applyAi, cycleAiHeadline, approve, merge, unmerge, setDistrict, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, markRead, markUnread]
   );
 
   return <DeskContext.Provider value={value}>{children}</DeskContext.Provider>;

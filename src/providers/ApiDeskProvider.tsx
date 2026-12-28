@@ -14,7 +14,8 @@ import { matchesFilters, rangeWindow, toIstIso } from "@/lib/ist";
 import { dayOf } from "@/lib/slug";
 import { Access, can, canLoadStories, isRole, Role } from "@/lib/rbac";
 import { DeskUser } from "@/data/users";
-import { DeskContext, DeskContextValue, contactKey, NoticeTone, ReporterOption, SaveSenderInput, StoryCopy } from "./deskContext";
+import { addNotice, Notice, NoticeTone } from "@/lib/notices";
+import { DeskContext, DeskContextValue, contactKey, ReporterOption, SaveSenderInput, StoryCopy } from "./deskContext";
 import { addReporter, listReporters, Reporter, toReporter } from "@/lib/apiReporters";
 import { reporterCode } from "@/lib/storyEntry";
 
@@ -116,10 +117,15 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
   const [reporters, setReporters] = useState<ReporterOption[]>([]);
   const [runs, setRuns] = useState<FetchRun[]>([]);
   const [users, setUsers] = useState<DeskUser[]>([]);
-  const [notice, setNoticeState] = useState<{ text: string; tone: NoticeTone; id: number } | null>(null);
+  const [notices, setNotices] = useState<Notice[]>([]);
   const noticeCount = useRef(0);
   /** The desk-wide notice (DeskNotice, in the desk layout): it outlives the screen that caused it */
-  const setNotice = useCallback((text: string | null, tone: NoticeTone = "warning") => setNoticeState(text ? { text, tone, id: ++noticeCount.current } : null), []);
+  const setNotice = useCallback((text: string, tone: NoticeTone = "warning") => {
+    const id = ++noticeCount.current;
+    setNotices((list) => addNotice(list, { id, text, tone }));
+    return id;
+  }, []);
+  const dismissNotice = useCallback((id: number) => setNotices((list) => list.filter((one) => one.id !== id)), []);
   const [filters, setFilterState] = useState<InboxFilters>(() => ({ ...DEFAULT_FILTERS, range: "today" }));
   const [kindCounts, setKindCounts] = useState<KindCounts | null>(null);
   /** True while the first pass over older stories is still arriving: the list on screen is not the whole answer yet */
@@ -1442,10 +1448,8 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       users,
       reporters,
       live: true,
-      notice: notice?.text ?? null,
-      noticeTone: notice?.tone ?? "warning",
-      noticeId: notice?.id ?? 0,
-      dismissNotice: () => setNotice(null),
+      notices,
+      dismissNotice,
       setUserRole,
       refresh,
       updateDraft,
@@ -1501,7 +1505,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       createStory,
       announce,
     }),
-    [hasCamera, leaveOut, leaveOutFootage, saveSender, cameraVideosNew, footageOf, shownItems, toReview, folders, feed, runs, reviewer, role, access, users, reporters, notice, setNotice, setUserRole, refresh, updateDraft, readStory, saveStory, ensureReporter, resetSlug, generateSlug, setReporter, setTags, tagChoices, eventChoices, tagsUi, approve, mergeStories, unmergeStory, districtFlags, setDistrict, districtChoices, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, filters, setFilters, kindCounts, historyLoading, listFor, historyProblem, listError, storiesAllowed, districts, recheckFootage, setFootage, browseFtp, searchFootage, searchFootageNew, cameraLook, cameraVideos, setCamera, createStory, announce, markRead, markUnread]
+    [hasCamera, leaveOut, leaveOutFootage, saveSender, cameraVideosNew, footageOf, shownItems, toReview, folders, feed, runs, reviewer, role, access, users, reporters, notices, dismissNotice, setUserRole, refresh, updateDraft, readStory, saveStory, ensureReporter, resetSlug, generateSlug, setReporter, setTags, tagChoices, eventChoices, tagsUi, approve, mergeStories, unmergeStory, districtFlags, setDistrict, districtChoices, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, filters, setFilters, kindCounts, historyLoading, listFor, historyProblem, listError, storiesAllowed, districts, recheckFootage, setFootage, browseFtp, searchFootage, searchFootageNew, cameraLook, cameraVideos, setCamera, createStory, announce, markRead, markUnread]
   );
 
   return <DeskContext.Provider value={value}>{children}</DeskContext.Provider>;

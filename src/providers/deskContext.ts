@@ -2,12 +2,12 @@
 
 // What every desk screen reads and calls. Two providers fill it: the demo one (sample data, the default)
 // and the backend one (NEXT_PUBLIC_API_URL set). Screens never know which one they have.
+import { Notice, NoticeTone } from "@/lib/notices";
 import { createContext, useContext } from "react";
 import { ActivityEntry, CameraList, CameraLook, CameraQuery, ApproveOptions, ApproveOutcome, CreateStoryResult, NewStoryInput, District, DistrictChoice, DistrictFlags, EventChoice, FeedEntry, FetchRun, Footage, FootageSearch, FootageSearchQuery, FtpFolder, FtpListing, InboxFilters, IntakeItem, KindCounts, MergeOutcome, StoryDraft, TagChoices, TagEdit, TagName, TagSaveResult } from "@/types/desk";
 import { Access, Role } from "@/lib/rbac";
 import { DeskUser } from "@/data/users";
 
-export type NoticeTone = "warning" | "success";
 
 /** What one click on Refresh brought in */
 export interface RefreshResult {
@@ -62,12 +62,9 @@ export interface DeskContextValue {
   /** True when the desk reads and writes the real backend */
   live: boolean;
   /** Last thing the backend refused or failed, in plain words; null when all is well */
-  notice: string | null;
-  /** How the notice reads: a refusal or failure (warning), or a result the desk asked for (success, e.g. a merge) */
-  noticeTone: NoticeTone;
-  /** Goes up with every notice, the same text again included, so the notice shows (and times out) afresh */
-  noticeId: number;
-  dismissNotice: () => void;
+  /** The desk's toasts, oldest first */
+  notices: Notice[];
+  dismissNotice: (id: number) => void;
   setUserRole: (userId: string, role: Role) => void;
   refresh: () => RefreshResult;
   /** Save the popup's edits before Approve: only the fields given. `expected` is what the story must still hold; when it
@@ -164,7 +161,8 @@ export interface DeskContextValue {
   /** Read-only search of one district's folders around today, for a story that does not exist yet (New story) */
   searchFootageNew: (query: FootageSearchQuery) => Promise<FootageSearch>;
   /** Show a result the desk asked for (e.g. "Story created") as the desk notice */
-  announce: (text: string, tone?: NoticeTone) => void;
+  /** Returns the toast's id, to take it back with dismissNotice */
+  announce: (text: string, tone?: NoticeTone) => number;
   /** Clear the story's unread badge for this user (optimistic; restored quietly if the backend refuses) */
   markRead: (id: string) => void;
   /** Put the unread badge back on the story for this user */

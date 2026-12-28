@@ -15,6 +15,7 @@ import { useDesk } from "@/providers/DeskProvider";
 import { useCan } from "@/hooks/useCan";
 import { CATEGORIES, cleanSlug, slugError, typedSlugText } from "@/lib/slug";
 import { districtPlaces, DistrictPlaces, sendCheck } from "@/lib/sendCheck";
+import HintMark from "./HintMark";
 import { generateSlug, MadeSlug, rebuildSlug } from "@/lib/generateSlug";
 import { KIND_ICON, MONO } from "@/components/common/shared";
 import { headlineFromStory, reporterCode, STORY_MAX, storyEntryProblem, storyPatch, storyTooLong, slugWithTypes, typeList, TYPES_MAX, typesPicked, VISUAL_TYPES } from "@/lib/storyEntry";
@@ -37,7 +38,7 @@ import { cameraDetails } from "./cameraMeta";
 import { reviewPatch, reviewTarget, sameStory, selectionProblem } from "./selectionReview";
 import { DRAFT_REMOVE, KeptDraft, keepDraft, keptDraft } from "./draftKeep";
 import { saveFolder } from "./saveFolder";
-import { cameraToLink, cameraToTakeOff, EditedField, EMPTY_NEW_STORY, filesToLeaveOut, fillFromMessages, footageToLeaveOut, isFootageOff, isLeftOut, missingParts, NewStoryDraftState, mergedAs, refill, sameSender, sendProblem, slugAfterReporter, SlugParts, slugOutdated, slugText, takeLatest, unchanged, wantedDraft } from "./newStoryDraft";
+import { putBack, cameraToLink, cameraToTakeOff, EditedField, EMPTY_NEW_STORY, filesToLeaveOut, fillFromMessages, footageToLeaveOut, isFootageOff, isLeftOut, missingParts, NewStoryDraftState, mergedAs, refill, sameSender, sendProblem, slugAfterReporter, SlugParts, slugOutdated, slugText, takeLatest, unchanged, wantedDraft } from "./newStoryDraft";
 
 type UploadState = "pending" | "uploading" | "done" | "failed";
 type Row = { key: string; file: File; state: UploadState; progress: number; message?: string; uploadId: string | null; removing?: boolean };
@@ -81,6 +82,10 @@ const STORY_DRAG = "application/x-samvadia-story";
 /** Only a story card or files are for the panel; text dragged into a field goes to that field */
 const forPanel = (types: readonly string[]) => types.includes(STORY_DRAG) || types.includes("Files");
 
+/** The toast about a Send that failed after the desk left the page. Outlives the panel: the next try takes it down */
+let awayToast = 0;
+const attachAgain = (files: number) => (files > 0 ? { text: `Your draft is back. ${files === 1 ? "One attached file" : `${files} attached files`} must be attached again.`, files } : null);
+
 export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel = "Back to reporters" }: { /** A story sent here by its Add button; n makes a second press count */ incoming?: { id: string; n: number } | null; onCreated: (id: string) => void; onBack?: () => void; backLabel?: string }) {
   const desk = useDesk();
   const { items, reporters, live, ensureReporter, createStory, readStory, saveStory, districts, setFootage, setDistrict, approve, districtChoices, searchFootageNew, announce, reviewer } = desk;
@@ -96,7 +101,9 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
   const [viewing, setViewing] = useState<string | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState<{ text: string } | null>(null);
+  const error = failed?.text ?? null;
+  const setError = useCallback((text: string | null) => setFailed(text ? { text } : null), []);
   const [serverAttached, setServerAttached] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [choices, setChoices] = useState<District[]>([]);
@@ -106,10 +113,25 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
   const noDistrict = mayHaveNone && noDistrictPicked; // a draft kept from before the rule changed is asked again
   const [suggestions, setSuggestions] = useState<FootageHit[]>([]);
   const [searchingFtp, setSearchingFtp] = useState(false);
-  const [check, setCheck] = useState<string | null>(null);
-  /** Why a dropped message was not taken, at the top where the drop happened. `next`: the story to start afresh with;
-   *  `wait`: only true while the panel is busy, so it goes by itself */
-  const [refused, setRefusal] = useState<{ text: string; next?: IntakeItem; wait?: boolean } | null>(null);
+  /** `files`: how many files are still to be attached again */
+  const [check, setCheckNote] = useState<{ text: string; files?: number } | null>(null);
+  const setCheck = useCallback((text: string | null) => setCheckNote(text ? { text } : null), []);
+  /** Why a dropped message was not taken. `next`: the story to start afresh with */
+  const [refused, setRefusal] = useState<{ text: string; next?: IntakeItem; done?: boolean } | null>(null);
+  // Everything the panel has to say is a toast (owner, 28 Dec 2026). Only a question with buttons stays in the panel.
+  // An error or a check goes with its toast: put right, or the panel left, and the toast goes too.
+  const { dismissNotice } = desk;
+  useEffect(() => {
+    if (!failed) return;
+    const id = announce(failed.text, "error");
+    return () => dismissNotice(id);
+  }, [failed, announce, dismissNotice]);
+  useEffect(() => {
+    if (!check) return;
+    const id = announce(check.text, "attention");
+    return () => dismissNotice(id);
+  }, [check, announce, dismissNotice]);
+  useEffect(() => { if (refused && !refused.next) announce(refused.text, refused.done ? "success" : "warning"); }, [refused, announce]);
   /** The slug Generate made, while it is the one shown: a changed reporter, location or type changes that part of it */
   const [made, setMade] = useState<(MadeSlug & { parts: SlugParts }) | null>(null);
   const [generating, setGenerating] = useState(false);
@@ -257,6 +279,8 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
   const chosenFiles = (picked?.footage ?? dropped.find((item) => item.footage?.path === footagePath)?.footage)?.files ?? [];
   const pickedFile = footagePath && chosenFiles.length === 1 ? chosenFiles[0].name : null;
   const footageCount = visuals.footageFiles + cameraShown.length;
+  // Drive 20 and message files are all files; "footage" is only what came from the camera ingest (owner, 28 Dec 2026)
+  const fileCount = visuals.files + visuals.footageFiles + rows.length;
   const plain = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
   const hasCamera = desk.hasCamera;
   /** One that came with a message is noted as taken off: Send takes it off the story. Picked again, it is linked again
@@ -362,7 +386,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
       linkedHere.current = back.linkedHere;
       approving.current = back.approving;
       if (back.target) { targetId.current = back.target; setTarget(back.target); setServerAttached(true); }
-      if (back.files) setCheck(`Your draft is back. ${back.files === 1 ? "One attached file" : `${back.files} attached files`} must be attached again.`);
+      if (back.files) setCheckNote(attachAgain(back.files));
     }
     setRestored(true);
     /* eslint-enable react-hooks/set-state-in-effect */
@@ -404,7 +428,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
     setGenerating(false);
     tried.current = [];
     slugAsk.current += 1;
-  }, []);
+  }, [setCheck, setError]);
 
   // The story the slug is asked for; the day in it is today
   const slugItem = [...dropped].sort((a, b) => (Date.parse(a.receivedAt) || 0) - (Date.parse(b.receivedAt) || 0))[0]?.id ?? target;
@@ -484,7 +508,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
       setError("The slug could not follow the new reporter, location or type. Press Generate again.");
     }), 400);
     return () => { current = false; window.clearTimeout(timer); };
-  }, [outdated, made, slugReporter, slugLocation, newReporter, newName, slugType, slugItem]);
+  }, [outdated, made, slugReporter, slugLocation, newReporter, newName, slugType, slugItem, setError]);
 
   const namedIn = (from: IntakeItem[], own: ReadonlySet<EditedField>) => (own.has("reporter") && (draft.reporterId || draft.newName) ? null : from.map((one) => namedReporter(one, reporters, one.district?.code ?? "")).find(Boolean) ?? null);
   /** The fields from these messages. A message that names its reporter sets that one; the chat stays with who sent it */
@@ -502,8 +526,13 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
   // drag (owner, 23 Dec 2026)
   const addMessage = (item: IntakeItem) => {
     if (!allowed) return;
-    if (!restored || sending) { setRefusal({ text: sending ? "The story here is still being worked on. Add this one when it is done." : "New story is still loading. Try again.", wait: true }); return; }
-    if (dropped.some((existing) => existing.id === item.id) || target === item.id) { setRefusal({ text: "This message is already added." }); return; }
+    if (!restored || sending) { setRefusal({ text: sending ? "The story here is still being worked on. Add this one when it is done." : "New story is still loading. Try again." }); return; }
+    if (dropped.some((existing) => existing.id === item.id) || target === item.id) {
+      const back = putBack(draft, item, dropped.find((existing) => existing.id === item.id));
+      if (back.count) { setError(null); setDraft(back.draft); }
+      setRefusal(back.count ? { text: back.count === 1 ? "The item you took off is back in the story." : `The ${back.count} items you took off are back in the story.`, done: true } : { text: "This message is already added." });
+      return;
+    }
     const alone = selectionProblem([item]);
     if (alone) { setRefusal({ text: alone }); return; }
     if (serverAttached) { setRefusal({ text: "The story here is already saved in Samvadia, so nothing can be added to it.", next: item }); return; }
@@ -569,10 +598,12 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
 
   const addFiles = (list: FileList | File[]) => {
     if (!allowed) return;
-    if (sending) { setRefusal({ text: "The story here is still being worked on. Attach the files when it is done.", wait: true }); return; }
+    if (sending) { setRefusal({ text: "The story here is still being worked on. Attach the files when it is done." }); return; }
     const files = Array.from(list);
     const wrongType = refusedFilesMessage(files.filter((file) => !isAllowedFile(file.name)).map((file) => file.name));
     if (wrongType) setRefusal({ text: wrongType });
+    const came = files.filter((file) => isAllowedFile(file.name)).length;
+    if (came) setCheckNote((note) => (note?.files ? attachAgain(note.files - came) : note));
     setRows((current) => {
       const next = [...current];
       const existing = new Set(next.map((row) => `${row.file.name}:${row.file.size}:${row.file.lastModified}`));
@@ -667,8 +698,8 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
   /** From here on it is this one story in Samvadia: every retry goes on with it */
   const hold = (id: string) => { keepMore({ target: id, seen: seen.current, ownFiles: ownFiles.current }); targetId.current = id; setTarget(id); setServerAttached(true); };
   /** The desk went to another page while this was sending: said there too, or a story not sent would go unnoticed */
-  const tellAway = (why: string) => { if (abort.current.signal.aborted) announce(`The new story did not finish sending. ${why} Open Intake to finish it.`, "warning"); };
-  const sent = (id: string, storySlug: string, more = "") => { keep(null); announce(`Sent ${storySlug} to Octopus.${more}`, more.includes("not saved") ? "warning" : "success"); clear(); onCreated(id); };
+  const tellAway = (why: string, tone: "attention" | "error" = "attention") => { if (!abort.current.signal.aborted) return; if (awayToast) dismissNotice(awayToast); awayToast = announce(`The new story did not finish sending. ${why} Open Intake to finish it.`, tone); };
+  const sent = (id: string, storySlug: string, more = "") => { keep(null); if (awayToast) dismissNotice(awayToast); awayToast = 0; announce(`Sent ${storySlug} to Octopus.${more}`, more.includes("not saved") ? "attention" : "success"); clear(); onCreated(id); };
 
   /** The desk typed a location; one only filled in follows the story's district, wherever that ends up */
   const asked = edited.has("location") ? draft : { ...draft, location: "" };
@@ -908,9 +939,9 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
       }
       sent(id, now.draft.slug, await saveUnknown(reporterId));
     } catch (cause) {
-      if (cause instanceof UploadAborted) { tellAway("Its files were still uploading."); return; }
+      if (cause instanceof UploadAborted) { tellAway("Its files were still uploading.", "error"); return; }
       const why = readable(cause, "The story was not sent. Your draft is unchanged; retry Send to Octopus.");
-      tellAway(why);
+      tellAway(why, "error");
       setError(why);
     } finally {
       sendingLock.current = false;
@@ -921,13 +952,15 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
   const dirty = dropped.length > 0 || rows.length > 0 || !!draft.slug || !!draft.story || !!draft.reporterId || !!draft.newName || !!draft.footagePath || !!draft.camera?.length
     || !!draft.visualType || !!draft.location || !!draft.category || draft.priority !== "normal";
   const disabled = sending || !allowed || !restored;
-  const refusal = refused?.wait && restored && !sending ? null : refused;
+  const refusal = refused?.next ? refused : null;
   const removing = rows.some((row) => row.removing);
   const slugProblem = draft.slug ? slugError(draft.slug, folder.code || draft.location) : null;
   const hasReporter = !!draft.reporterId || !!newName;
   /** What Send still waits for: listed beside the button, and red in its field once the story is begun */
   const begun = edited.size > 0 || needed || rows.length > 0 || !!error;
   const missing = dirty && begun && allowed && restored && !sending ? missingParts(draft, !districtMissing) : [];
+  /** What Send still waits for, behind the mark beside it */
+  const toDo = [missing.length ? `Still needed: ${missing.join(", ")}.` : "", storyTooLong(draft.story) ? "The story is too long." : ""].filter(Boolean).join(" ");
   const slugMissing = missing.includes("Slug") && !generating;
   const tooLong = storyTooLong(draft.story);
   // A file dropped beside the panel is not opened by the browser in place of the desk
@@ -975,10 +1008,10 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
       {/* Above the scrolling part, so it is always in view */}
       {refusal && <Box role="alert" sx={{ mx: 2, mt: 1.5, p: 1.25, border: "1px solid", borderColor: "warning.main", borderRadius: "8px", flexShrink: 0 }}>
         <Typography sx={{ fontSize: "0.8125rem", fontWeight: 600, color: "warning.main", overflowWrap: "anywhere" }}>{refusal.text}</Typography>
-        {refusal.next && <Typography sx={{ mt: 0.5, fontSize: "0.75rem", color: "text.secondary" }}>{serverAttached ? "Starting a new story only clears this editor. The saved story stays in Samvadia." : "Starting a new story removes the draft here. Its messages stay in Intake."}{edited.size > 0 || waitingFiles > 0 ? ` You will lose ${[edited.size > 0 ? "what you changed here" : "", waitingFiles > 0 ? `${waitingFiles} attached ${waitingFiles === 1 ? "file" : "files"}` : ""].filter(Boolean).join(" and ")}.` : ""}</Typography>}
+        <Typography sx={{ mt: 0.5, fontSize: "0.75rem", color: "text.secondary" }}>{serverAttached ? "Starting a new story only clears this editor. The saved story stays in Samvadia." : "Starting a new story removes the draft here. Its messages stay in Intake."}{edited.size > 0 || waitingFiles > 0 ? ` You will lose ${[edited.size > 0 ? "what you changed here" : "", waitingFiles > 0 ? `${waitingFiles} attached ${waitingFiles === 1 ? "file" : "files"}` : ""].filter(Boolean).join(" and ")}.` : ""}</Typography>
         <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, mt: 1 }}>
-          {refusal.next && <Button size="small" variant="contained" disabled={disabled || removing} onClick={() => { if (refusal.next) startWith(refusal.next); }}>Start new story with it</Button>}
-          <Button size="small" variant="outlined" onClick={() => setRefusal(null)}>{refusal.next ? "Keep this draft" : "OK"}</Button>
+          <Button size="small" variant="contained" disabled={disabled || removing} onClick={() => { if (refusal.next) startWith(refusal.next); }}>Start new story with it</Button>
+          <Button size="small" variant="outlined" onClick={() => setRefusal(null)}>Keep this draft</Button>
         </Box>
       </Box>}
 
@@ -1023,7 +1056,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
               <Typography sx={{ fontSize: "0.8125rem", fontWeight: 600, flex: 1 }}>Visuals</Typography>
               <Button size="small" variant="outlined" startIcon={<FolderSearch size={14} />} disabled={disabled} aria-haspopup="dialog" onClick={() => setPicker(true)}>Pick folder</Button>
             </Box>
-            {(dropped.length > 0 || footageCount > 0) && <Typography sx={{ fontSize: "0.75rem", color: "text.secondary", mb: 1 }}><strong>{plain(footageCount, "footage", "footage")} · {plain(visuals.files + rows.length, "file")}</strong>{dropped.length > 0 ? ` · from ${plain(dropped.length, "message")}` : ""}</Typography>}
+            {(dropped.length > 0 || footageCount > 0) && <Typography sx={{ fontSize: "0.75rem", color: "text.secondary", mb: 1 }}><strong>{[fileCount > 0 || !cameraShown.length ? plain(fileCount, "file") : "", cameraShown.length > 0 ? plain(cameraShown.length, "footage", "footage") : ""].filter(Boolean).join(" · ")}</strong>{dropped.length > 0 ? ` · from ${plain(dropped.length, "message")}` : ""}</Typography>}
             {footagePath && !brought && !picked && <Typography role="status" sx={{ fontSize: "0.75rem", color: "text.secondary", mb: 1 }}>Opening the picked folder…</Typography>}
             {picked?.error && <Box role="alert" sx={{ fontSize: "0.75rem", color: "error.main", mb: 1 }}>{picked.error} <Button size="small" onClick={() => setLook((n) => n + 1)}>Try again</Button></Box>}
             {visuals.entries.length > 0 && (
@@ -1156,19 +1189,18 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
         </Box>
       </Box>
 
-      {/* Beside the buttons, not in the scrolling part: what Send says is always in view */}
-      {(check || error || mine || missing.length > 0 || tooLong || (waiting && !sending)) && <Box sx={{ display: "flex", flexDirection: "column", gap: 1, px: 2, pt: 1.5, flexShrink: 0, maxHeight: "40%", overflowY: "auto" }}>
-        {waiting && !sending && <Box role="status" sx={{ fontSize: "0.75rem", color: "text.secondary" }}>Waiting for this story’s files to finish downloading before it can be sent.</Box>}
-        {check && <Box role="status" sx={{ p: 1.25, border: "1px solid", borderColor: "warning.main", borderRadius: "8px", color: "warning.main", fontSize: "0.8125rem", fontWeight: 600 }}>{check}</Box>}
-        {error && <Box role="alert" sx={{ p: 1.25, border: "1px solid", borderColor: "error.main", borderRadius: "8px", color: "error.main", fontSize: "0.75rem", lineHeight: 1.45 }}>{error}</Box>}
-        {(missing.length > 0 || tooLong) && <Box role="status" sx={{ fontSize: "0.75rem", fontWeight: 600, color: "error.main" }}>{[missing.length ? `Still needed: ${missing.join(", ")}.` : "", tooLong ? "The story is too long." : ""].filter(Boolean).join(" ")}</Box>}
-        {mine && <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1 }}>
+      {/* Beside the buttons, not in the scrolling part: always in view */}
+      {waiting && !sending && <Box role="status" sx={{ px: 2, pt: 1.25, flexShrink: 0, fontSize: "0.75rem", color: "text.secondary" }}>Waiting for files to download.</Box>}
+      {mine && <Box sx={{ display: "flex", flexDirection: "column", gap: 1, px: 2, pt: 1.5, flexShrink: 0, maxHeight: "40%", overflowY: "auto" }}>
+        <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1 }}>
           <Typography sx={{ flex: "1 1 160px", fontSize: "0.75rem", color: "text.secondary" }}>Your own text is kept.</Typography>
           <Button size="small" variant="outlined" disabled={disabled} onClick={() => { mark("story"); patch({ story: mine }); setMine(null); }}>Put my text back</Button>
-        </Box>}
+        </Box>
       </Box>}
       <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, px: 2, py: 1.5, borderTop: "1px solid", borderColor: "divider", flexShrink: 0 }}>
         <Button color="error" variant="outlined" disabled={!dirty || sending || !restored || !mayReview} startIcon={!restored && allowed ? <CircularProgress size={15} color="inherit" /> : <Trash2 size={15} />} onClick={() => setConfirmDiscard(true)}>{!restored && allowed ? "Loading…" : "Discard"}</Button>
+        <Box sx={{ flex: 1 }} />
+        {toDo && <HintMark text={toDo} label="Before you can send" color={missing.length || tooLong ? "error.main" : "text.secondary"} />}
         <Button variant="contained" disabled={disabled || !!sendProblem(draft) || !!slugProblem || lost || changed || waiting || removing || generating || behind || districtMissing} onClick={() => void send()} startIcon={sending ? <CircularProgress size={15} color="inherit" /> : <Upload size={15} />}>{sending ? "Sending…" : "Send to Octopus"}</Button>
       </Box>
 
