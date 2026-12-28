@@ -4,6 +4,7 @@
 // they count, then who sent the news and when.
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { searchFor, searchText } from "@/lib/deskSearch";
 import { Box, Button, Typography } from "@mui/material";
 import { ChevronRight, FolderTree, Inbox } from "lucide-react";
 import { useDesk } from "@/providers/DeskProvider";
@@ -59,13 +60,13 @@ export default function DashboardPage() {
   const [query, setQuery] = useState("");
   const [sourceFilter, setSourceFilter] = useState<Source | "all">("all");
   const [district, setDistrict] = useState<string | null>(null);
-  const q = query.trim().toLowerCase();
+  const found = query.trim() ? searchFor(query) : null;
   const districtsOnDay = Array.from(new Map(items.filter((i) => dayOf(i.receivedAt) === day && i.district).map((i) => [i.district!.code, i.district!.name])).entries()).sort((a, b) => a[1].localeCompare(b[1]));
   const onDay = items
     .filter((i) => dayOf(i.receivedAt) === day)
     .filter((i) => sourceFilter === "all" || i.source === sourceFilter)
     .filter((i) => !district || i.district?.code === district)
-    .filter((i) => !q || [i.sender.name, i.draft.headline, i.draft.slug, i.rawText, i.subject ?? ""].some((t) => t.toLowerCase().includes(q)));
+    .filter((i) => !found || found(searchText([i.sender.name, i.draft.headline, i.draft.slug, i.rawText, i.subject])));
   const foldersOnDay = folders.filter((f) => dayOf(f.createdAt) === day);
   const downloading = onDay.reduce((n, i) => n + i.attachments.filter((a) => a.state === "downloading").length, 0);
   const opens = (href: string) => canOpen(access, href.split("?")[0]);

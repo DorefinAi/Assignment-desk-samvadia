@@ -15,6 +15,7 @@ import { groupBySender, SenderGroup } from "./senderGroups";
 import { FootageMark } from "./footageMeta";
 import { KIND_LABEL } from "./StoryMeta";
 import { rangeLabel } from "@/lib/ist";
+import { searchFor, SearchText, searchText } from "@/lib/deskSearch";
 import { ChatColors, useChatColors } from "./chatTheme";
 
 export type InboxTab = "review" | "approved" | "rejected" | "all";
@@ -27,11 +28,18 @@ export const TAB_MATCH: Record<InboxTab, (item: IntakeItem) => boolean> = {
   all: () => true,
 };
 
+/** Each story's searched text, kept while the story is unchanged: made once, not on every letter typed */
+const texts = new WeakMap<IntakeItem, SearchText>();
+const textOf = (i: IntakeItem): SearchText => {
+  let text = texts.get(i);
+  if (!text) texts.set(i, text = searchText([i.draft.headline, i.rawText, i.sender.name, i.reporterName, i.sender.contact, i.chat, i.subject, i.draft.slug]));
+  return text;
+};
 /** Whether the list shows this story under that tab, source and search */
 const shows = (tab: InboxTab, source: SourceFilter, query: string) => {
-  const q = query.trim().toLowerCase();
+  const found = query.trim() ? searchFor(query) : null; // Hindi or English, either finds the other
   return (i: IntakeItem) => TAB_MATCH[tab](i) && (source === "all" || i.source === source)
-    && (!q || [i.draft.headline, i.rawText, i.sender.name, i.reporterName ?? "", i.sender.contact, i.chat ?? "", i.subject ?? "", i.draft.slug].some((t) => t.toLowerCase().includes(q)));
+    && (!found || found(textOf(i)));
 };
 /** The number on a tab: exactly what its list holds with the filters as they are */
 export const countItems = (items: IntakeItem[], tab: InboxTab, source: SourceFilter, query: string) => items.filter(shows(tab, source, query)).length;
