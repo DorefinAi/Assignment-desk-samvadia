@@ -6,8 +6,8 @@
 // Approve popup had: only changed fields are saved, a colleague's change stops it, and a slug Samvadia changed
 // is shown first and needs a second press. The slug is the reporter's own; without one the desk presses Generate.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, Checkbox, FormControlLabel, IconButton, InputAdornment, LinearProgress, MenuItem, TextField, Tooltip, Typography } from "@mui/material";
-import { ArrowLeft, FolderSearch, Plus, Sparkles, Trash2, Undo2, Upload, VideoOff, X } from "lucide-react";
+import { Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, Checkbox, FormControlLabel, IconButton, InputAdornment, LinearProgress, MenuItem, TextField, Tooltip, Typography } from "@mui/material";
+import { ArrowLeft, Check, FolderSearch, Plus, Sparkles, Trash2, Undo2, Upload, X } from "lucide-react";
 import { deskUploadHttp } from "@/lib/deskUploadHttp";
 import { cancelUpload, cancelUploadsQuietly, isAllowedFile, refusedFilesMessage, UploadAborted, uploadFile } from "@/lib/uploads";
 import { Attachment, CameraVideo, District, Footage, FootageHit, IntakeItem, SendWarning } from "@/types/desk";
@@ -17,7 +17,7 @@ import { CATEGORIES, cleanSlug, slugError, typedSlugText } from "@/lib/slug";
 import { districtPlaces, DistrictPlaces, sendCheck } from "@/lib/sendCheck";
 import { generateSlug, MadeSlug, rebuildSlug } from "@/lib/generateSlug";
 import { KIND_ICON, MONO } from "@/components/common/shared";
-import { headlineFromStory, reporterCode, STORY_MAX, storyEntryProblem, storyPatch, storyTooLong, VISUAL_TYPES, withoutTypeInSlug } from "@/lib/storyEntry";
+import { headlineFromStory, reporterCode, STORY_MAX, storyEntryProblem, storyPatch, storyTooLong, slugWithTypes, typeList, TYPES_MAX, typesPicked, VISUAL_TYPES } from "@/lib/storyEntry";
 import { withoutEmoji } from "@/lib/storyText";
 import { isShortStory } from "@/lib/storyText";
 import { NamedReporter, namedReporter } from "@/lib/reporterNames";
@@ -252,6 +252,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
     return { entries, others, unseen, files, footageFiles, takenOff, offs };
   }, [dropped, picked, leftOut, footageOff, ownFolder, footagePath, fileNow]);
   const takeOff = (file: Attachment, off: boolean) => patch({ leftOut: { ...draft.leftOut, [file.id]: off } });
+  // Off this story for good: without noFootage the server would look again on Send and could bring the same folder back
   const clearFolder = () => { mark("footagePath"); patch({ footagePath: null, noFootage: true }); };
   const chosenFiles = (picked?.footage ?? dropped.find((item) => item.footage?.path === footagePath)?.footage)?.files ?? [];
   const pickedFile = footagePath && chosenFiles.length === 1 ? chosenFiles[0].name : null;
@@ -323,14 +324,14 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
   useEffect(() => {
     let active = true;
     const timer = window.setTimeout(() => {
-      if (!slug || !allowed || noFootage) { setSuggestions([]); setSearchingFtp(false); return; }
+      if (!slug || !allowed) { setSuggestions([]); setSearchingFtp(false); return; }
       setSearchingFtp(true);
       searchFootageNew({ q: slug, days: 0, district: location || null }).then((found) => {
         if (active) { setSuggestions(found.results.slice(0, 3)); setSearchingFtp(false); }
       }).catch(() => { if (active) { setSuggestions([]); setSearchingFtp(false); } });
     }, 500);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [slug, location, allowed, noFootage, searchFootageNew]);
+  }, [slug, location, allowed, searchFootageNew]);
 
   // The draft survives a reload of this tab. Read back once, before anything is written over it or typed. Nothing is
   // asked from the server: the stories are as the desk last saw them, so a change made since shows like any other.
@@ -428,10 +429,19 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
     else if (!same && slug) setSlugNote({ slug, text: "You typed this slug, so it stays. Check the reporter's name in it." });
     patch({ reporterId, newName: name, slug, ...(name ? {} : { subDistrict: undefined }), ...(none ? { place: undefined, location: "" } : {}) });
   };
+  /** The types picked, like tags. A slug Generate made is made again with them; any other has its type part changed here (owner, 28 Dec 2026) */
+  const setTypes = (visualType: string) => {
+    mark("visualType");
+    const follows = !!made && made.slug === draft.slug;
+    const reporter = reporters.find((r) => r.id === draft.reporterId);
+    const next = follows ? draft.slug : slugWithTypes(draft.slug, draft.visualType, visualType, [newName || reporter?.name || "", newReporter || reporter?.slugCode || ""]);
+    if (next !== draft.slug) { mark("slug"); setSlugNote({ slug: next, text: visualType === "NONE" ? "No Visuals: the type was taken out of the slug." : "The type in the slug was changed too." }); }
+    patch({ visualType, slug: next });
+  };
   const generate = async () => {
     if (!allowed || sending || generating) return;
     const missing = [!draft.story.trim() && "add the Story text", !draft.reporterId && !newName && "add the reporter name from the dropdown", !draft.visualType && "select the visual type"].filter(Boolean);
-    if (missing.length) { setNeeded(true); setError(`Before Generate: ${missing.join(", ")}.`); return; }
+    if (missing.length) { setNeeded(true); setError(null); announce(`Before Generate: ${missing.join(", ")}.`, "warning"); return; }
     setNeeded(false);
     const ask = ++slugAsk.current;
     const parts = { reporterId: draft.reporterId, location: slugLocation, visualType: draft.visualType, newReporter, newName };
@@ -453,7 +463,9 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
     }
   };
   // The reporter, location or type is another one now, however it changed: the slug Generate made follows, same words
-  const outdated = !sending && slugOutdated(made, { ...draft, location: slugLocation, newReporter, newName });
+  // With no type picked (one taken off to pick another) the slug waits as it is
+  const behind = !sending && slugOutdated(made, { ...draft, location: slugLocation, newReporter, newName });
+  const outdated = behind && !!draft.visualType;
   const { reporterId: slugReporter, visualType: slugType } = draft;
   useEffect(() => {
     if (!outdated || !made) return;
@@ -987,7 +999,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
               patch({ slug: /[a-z]/.test(draft.slug) ? typed : typed.toUpperCase() });
             }}
             onBlur={() => { const clean = cleanSlug(draft.slug); if (clean !== draft.slug) patch({ slug: clean }); }}
-            helperText={slugProblem ?? (generating ? "Making the slug…" : slugNote?.slug === draft.slug ? slugNote.text : !draft.slug ? (!hasReporter ? "Add the reporter name from the dropdown, then press Generate." : !draft.visualType ? "Select the visual type, then press Generate. Or type a slug." : "Press Generate, or type one.") : made?.slug === draft.slug && !made.model ? "Made with the rules only: the model did not answer." : undefined)}
+            helperText={slugProblem ?? (behind && !draft.visualType ? "Pick a visual type: the slug follows." : generating ? "Making the slug…" : slugNote?.slug === draft.slug ? slugNote.text : !draft.slug ? (!hasReporter ? "Add the reporter name from the dropdown, then press Generate." : !draft.visualType ? "Select the visual type, then press Generate. Or type a slug." : "Press Generate, or type one.") : made?.slug === draft.slug && !made.model ? "Made with the rules only: the model did not answer." : undefined)}
             slotProps={{ input: { sx: { fontFamily: MONO, fontWeight: 600 }, endAdornment: draft.slug
               ? <InputAdornment position="end"><IconButton size="small" aria-label="Clear the slug" title="Clear the slug" disabled={disabled || generating} onClick={() => { mark("slug"); setMade(null); setSlugNote(null); patch({ slug: "" }); }}><X size={16} /></IconButton></InputAdornment> : undefined } }}
           />
@@ -1009,7 +1021,6 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
           <Box sx={{ borderTop: "1px solid", borderColor: "divider", p: 1.25 }}>
             <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1 }}>
               <Typography sx={{ fontSize: "0.8125rem", fontWeight: 600, flex: 1 }}>Visuals</Typography>
-              {!footagePath && !noFootage && <Button size="small" startIcon={<VideoOff size={14} />} disabled={disabled} onClick={clearFolder} sx={{ color: "text.primary" }}>No footage</Button>}
               <Button size="small" variant="outlined" startIcon={<FolderSearch size={14} />} disabled={disabled} aria-haspopup="dialog" onClick={() => setPicker(true)}>Pick folder</Button>
             </Box>
             {(dropped.length > 0 || footageCount > 0) && <Typography sx={{ fontSize: "0.75rem", color: "text.secondary", mb: 1 }}><strong>{plain(footageCount, "footage", "footage")} · {plain(visuals.files + rows.length, "file")}</strong>{dropped.length > 0 ? ` · from ${plain(dropped.length, "message")}` : ""}</Typography>}
@@ -1072,10 +1083,6 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
                 <IconButton size="small" disabled={disabled} aria-label="Take the drive 20 folder off this story" title="Take the folder off this story" onClick={clearFolder}><X size={14} /></IconButton>
               </Box>
             )}
-            {noFootage && <Box role="note" sx={{ display: "flex", alignItems: "center", gap: 1, fontSize: "0.75rem", mb: 1 }}>
-              <Box component="span" sx={{ flex: 1 }}>No footage. Samvadia will not look for a folder for this story.</Box>
-              <Button size="small" disabled={disabled} onClick={() => { mark("footagePath"); patch({ noFootage: undefined }); }} sx={{ color: "text.primary" }}>Look for it again</Button>
-            </Box>}
             {searchingFtp && <Typography role="status" sx={{ fontSize: "0.75rem", color: "text.secondary", mb: 0.75 }}>Looking for matching FTP visuals…</Typography>}
             {!searchingFtp && suggestions.length > 0 && (
               <Box sx={{ mb: 1 }}>
@@ -1083,7 +1090,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
                 {suggestions.map((hit) => <Button key={hit.path} size="small" disabled={disabled} onClick={() => { mark("footagePath"); patch({ footagePath: hit.path, noFootage: undefined }); }} sx={{ display: "block", maxWidth: "100%", textTransform: "none", color: "text.primary", fontFamily: MONO, fontSize: "0.6875rem", overflowWrap: "anywhere" }}>{hit.name}</Button>)}
               </Box>
             )}
-            {!visuals.files && !cameraShown.length && !draft.footagePath && !noFootage && !searchingFtp && !suggestions.length && <Typography sx={{ fontSize: "0.75rem", color: "text.secondary", mb: 1 }}>Dropped visuals and FTP matches appear here.</Typography>}
+            {!visuals.files && !cameraShown.length && !draft.footagePath && !searchingFtp && !suggestions.length && <Typography sx={{ fontSize: "0.75rem", color: "text.secondary", mb: 1 }}>Dropped visuals and FTP matches appear here.</Typography>}
             <Button size="small" startIcon={<Plus size={14} />} disabled={disabled} onClick={() => setUploading(true)} sx={{ color: "text.primary" }}>Attach local files</Button>
             <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75, mt: rows.length ? 1 : 0 }}>
               {rows.map((row) => <UploadRow key={row.key} row={row} disabled={disabled} onRetry={() => void send()} onRemove={() => void removeRow(row)} />)}
@@ -1123,15 +1130,22 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
           {newName && <Box sx={{ mt: 1.5 }}><SubDistrictField district={folder.code} value={subDistrict} disabled={disabled} onChange={(name) => patch({ subDistrict: name ? { district: folder.code, name } : undefined })} /></Box>}
         </Box>
         <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 1 }}>
-          <TextField select fullWidth size="small" label="Add Visual Type" value={draft.visualType} disabled={disabled} error={needed && !draft.visualType}
-            onChange={(event) => {
-              const visualType = event.target.value; mark("visualType");
-              // No Visuals: no AV or any other type in the slug, whoever wrote it (owner, 26 Dec 2026). One Generate made follows by itself
-              const bare = visualType === "NONE" && !!draft.slug && !(made && made.slug === draft.slug) ? withoutTypeInSlug(draft.slug) : draft.slug;
-              if (bare !== draft.slug) { mark("slug"); setSlugNote({ slug: bare, text: "No Visuals: the type was taken out of the slug." }); }
-              patch({ visualType, slug: bare });
-            }}>
-            {VISUAL_TYPES.map((type) => <MenuItem key={type.value} value={type.value}>{type.label}</MenuItem>)}
+          <TextField select fullWidth size="small" label="Add Visual Type" value={typeList(draft.visualType)} disabled={disabled} error={needed && !draft.visualType} sx={{ gridColumn: "1 / -1" }}
+            onChange={(event) => setTypes(typesPicked(draft.visualType, event.target.value as unknown as string[]))}
+            slotProps={{ select: { multiple: true, renderValue: (value) => (
+              <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
+                {(value as string[]).map((type) => <Chip key={type} size="small" label={type === "NONE" ? "No Visuals" : type} disabled={disabled}
+                  onDelete={() => setTypes(typeList(draft.visualType).filter((one) => one !== type).join("_"))}
+                  // The cross takes the type off; it must not open the list
+                  deleteIcon={<X size={14} aria-label={`Take ${type} off`} onMouseDown={(event) => event.stopPropagation()} />} />)}
+              </Box>
+            ) } }}>
+            {VISUAL_TYPES.map((type) => {
+              const on = typeList(draft.visualType).includes(type.value);
+              return <MenuItem key={type.value} value={type.value} disabled={!on && type.value !== "NONE" && typeList(draft.visualType).length >= TYPES_MAX}>
+                <Box component="span" sx={{ flex: 1 }}>{type.label}</Box>{on && <Check size={16} aria-hidden />}
+              </MenuItem>;
+            })}
           </TextField>
           <TextField select fullWidth size="small" label="Category" value={draft.category} disabled={disabled} onChange={(event) => { mark("category"); patch({ category: event.target.value }); }}>
             <MenuItem value="">Not set</MenuItem>{CATEGORIES.map((category) => <MenuItem key={category} value={category}>{category}</MenuItem>)}
@@ -1155,7 +1169,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
       </Box>}
       <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, px: 2, py: 1.5, borderTop: "1px solid", borderColor: "divider", flexShrink: 0 }}>
         <Button color="error" variant="outlined" disabled={!dirty || sending || !restored || !mayReview} startIcon={!restored && allowed ? <CircularProgress size={15} color="inherit" /> : <Trash2 size={15} />} onClick={() => setConfirmDiscard(true)}>{!restored && allowed ? "Loading…" : "Discard"}</Button>
-        <Button variant="contained" disabled={disabled || !!sendProblem(draft) || !!slugProblem || lost || changed || waiting || removing || generating || outdated || districtMissing} onClick={() => void send()} startIcon={sending ? <CircularProgress size={15} color="inherit" /> : <Upload size={15} />}>{sending ? "Sending…" : "Send to Octopus"}</Button>
+        <Button variant="contained" disabled={disabled || !!sendProblem(draft) || !!slugProblem || lost || changed || waiting || removing || generating || behind || districtMissing} onClick={() => void send()} startIcon={sending ? <CircularProgress size={15} color="inherit" /> : <Upload size={15} />}>{sending ? "Sending…" : "Send to Octopus"}</Button>
       </Box>
 
       {picker && <FootagePickerDialog currentFile={pickedFile} camera={cameraSide} searchKey={slug || "new-story"} ownDistrict={folder.code || draft.location} current={draft.footagePath} search={searchFootageNew} onClose={() => setPicker(false)} onSave={async (path) => { mark("footagePath"); patch({ footagePath: path, noFootage: undefined }); setPicker(false); return null; }} intro="Choose the drive, then the footage. Nothing on either drive is changed, moved or copied." />}

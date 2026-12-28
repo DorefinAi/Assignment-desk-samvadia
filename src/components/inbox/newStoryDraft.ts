@@ -105,7 +105,8 @@ export function sameSender(items: IntakeItem[]): boolean {
 /** Whether the server's copy still is what the desk is working on. `own` = files this panel uploaded since `known` was
  *  read: those are expected, any other new file is someone else's. */
 export const unchanged = (known: IntakeItem, now: IntakeItem, own = 0) =>
-  now.attachments.length === known.attachments.length + own && sameStory({ ...known, attachments: now.attachments }, now);
+  now.attachments.length === known.attachments.length + own && sameStory({ ...known, attachments: now.attachments }, now)
+  && (known.footage?.status === "none") === (now.footage?.status === "none");
 
 /** The story a merge should have made of these messages: the first one's details with every text. Without a slug of its
  *  own, whatever Samvadia made is right. */
@@ -123,13 +124,16 @@ export function takeLatest(draft: NewStoryDraftState, known: IntakeItem, now: In
   const [was, is] = [plain(known).draft, plain(now).draft];
   const next = keepEdits(was, wantedDraft(was, draft), is);
   const theirs = <T,>(mine: T, was: T, is: T) => (is !== was ? is : mine);
+  // Marked as having no footage, and looked for again since (Re-fetch on its card)
+  const reopened = known.footage?.status === "none" && !!now.footage && now.footage.status !== "none";
   return {
     draft: {
       ...draft, story: next.body, slug: draft.slug.trim() || is.slug !== was.slug ? next.slug : "", location: next.locationCode, category: next.category, priority: next.priority,
       // A new reporter typed here stays the desk's choice: the picker shows that name
       reporterId: draft.newName ? draft.reporterId : draft.reporterId === (known.reporterId ?? "") ? now.reporterId ?? "" : draft.reporterId,
       visualType: theirs(draft.visualType, known.visualType ?? "", now.visualType ?? ""),
-      footagePath: draft.noFootage ? null : theirs(draft.footagePath, known.footage?.path ?? null, now.footage?.path ?? null),
+      noFootage: reopened ? undefined : draft.noFootage,
+      footagePath: draft.noFootage && !reopened ? null : theirs(draft.footagePath, known.footage?.path ?? null, now.footage?.path ?? null),
     },
     mine: draft.story !== was.body && next.body !== draft.story ? draft.story : null,
   };

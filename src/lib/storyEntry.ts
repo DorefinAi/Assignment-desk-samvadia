@@ -17,6 +17,10 @@ export const VISUAL_TYPES = [
   { value: "TEXT", label: "TEXT" },
   { value: "BRIEF", label: "BRIEF" },
   { value: "121", label: "121 (one to one)" },
+  { value: "VO", label: "VO (voice over)" },
+  { value: "VOXPOP", label: "VOXPOP" },
+  { value: "SPL", label: "SPL (special)" },
+  { value: "GFX", label: "GFX" },
 ] as const;
 export type VisualType = (typeof VISUAL_TYPES)[number]["value"];
 
@@ -58,6 +62,56 @@ export function withoutTypeInSlug(slug: string): string {
   return slug;
 }
 
+/** How many types one story can have (the backend's TYPES_MAX) */
+export const TYPES_MAX = 4;
+
+/** A story can have several types, kept joined as they stand in the slug: "AV_AVB" (owner, 28 Dec 2026) */
+export const typeList = (value: string): string[] => value.split("_").filter(Boolean);
+
+/** The types after a click in the list: No Visuals stands alone, the others keep the order they were picked in */
+export function typesPicked(before: string, picked: string[]): string {
+  if (picked.includes("NONE")) return before === "NONE" && picked.length > 1 ? picked.filter((type) => type !== "NONE").join("_") : "NONE";
+  return picked.slice(0, TYPES_MAX).join("_");
+}
+
+/** Plain words as well ("PM_LIVE"): not taken for the type of a slug that no type was picked for */
+const WORD_TYPES = new Set(["LIVE", "TEXT", "BRIEF", "BYTE", "121"]);
+
+/** How many parts at the end of a slug name its reporter: the full name, its first words, or the code */
+function namedAtEnd(upper: string[], names: string[]): number {
+  const runs = names.map((name) => [...new Set(name.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean))]);
+  for (let n = Math.min(4, upper.length - 1); n > 0; n--) {
+    const end = upper.slice(-n);
+    if (runs.some((words) => words.length >= n && end.every((part, i) => part === words[i]))) return n;
+  }
+  return 0;
+}
+
+/** A slug typed by hand or by the reporter, with its types changed to the ones picked now. One without a type gets them
+ *  before the reporter's name, or at its end. reporter: their name and code. */
+export function slugWithTypes(slug: string, before: string, now: string, reporter: string[]): string {
+  if (!slug) return slug;
+  const parts = slug.split("_");
+  const upper = parts.map((part) => part.toUpperCase());
+  const old = before === "NONE" ? [] : typeList(before);
+  const next = now === "NONE" ? [] : typeList(now);
+  const plainType = (part: string) => SLUG_TYPES.has(part) && !WORD_TYPES.has(part);
+  const last = parts.length - namedAtEnd(upper, reporter); // a reporter whose code is VO is not a type
+  let at = -1, end = -1;
+  if (old.length) for (let n = last - old.length; n > 0 && at < 0; n--) if (old.every((type, i) => upper[n + i] === type)) { at = n; end = n + old.length; }
+  if (at < 0) for (let n = last - 1; n > 0 && at < 0; n--) if (plainType(upper[n])) { at = n; end = n + 1; }
+  if (at < 0) {
+    if (now === "NONE") return withoutTypeInSlug(slug);
+    at = end = last;
+  } else { // types side by side are one block: AV_AVB
+    while (at > 1 && plainType(upper[at - 1])) at--;
+    while (end < last && plainType(upper[end])) end++;
+  }
+  const small = slug === slug.toLowerCase() && slug !== slug.toUpperCase();
+  parts.splice(at, end - at, ...next.map((type) => (small ? type.toLowerCase() : type)));
+  return parts.join("_");
+}
+
 /** A reporter code accepted by Samvadia: 2–16 ASCII letters/digits, unique among loaded reporters. */
 export function reporterCode(name: string, reporters: Pick<ReporterOption, "slugCode">[]): string {
   const cleaned = name.toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -78,7 +132,9 @@ export function storyTooLong(text: string): string | null {
 }
 
 export function storyEntryProblem(visualType: string): string | null {
-  if (visualType && !VISUAL_TYPES.some((t) => t.value === visualType)) return "Choose a listed visual type.";
+  const types = typeList(visualType);
+  const listed = types.every((type) => SLUG_TYPES.has(type)) && new Set(types).size === types.length && types.length <= TYPES_MAX && types.join("_") === visualType;
+  if (visualType && visualType !== "NONE" && !listed) return "Choose a listed visual type.";
   return null;
 }
 

@@ -25,6 +25,29 @@ test("sub-districts: every list has names, each once, none longer than the box t
   }
 });
 
+test("several types: picked like tags, and the slug follows (owner, 28 Dec 2026)", async () => {
+  const { slugWithTypes: slug, storyEntryProblem: problem, typesPicked: pick } = await import("./storyEntry");
+  assert.equal(pick("AV", ["AV", "AVB"]), "AV_AVB");
+  assert.equal(pick("AV_AVB", ["AV", "AVB", "NONE"]), "NONE");
+  assert.equal(pick("NONE", ["NONE", "PKG"]), "PKG");
+  assert.equal(pick("AV", []), "");
+  assert.equal(slug("281226_JPR_BUS_AV_RAM", "AV", "AV_AVB", ["Ram Lal", "RAM"]), "281226_JPR_BUS_AV_AVB_RAM");
+  assert.equal(slug("281226_JPR_BUS_AV_AVB_RAM", "AV_AVB", "AVB", ["Ram Lal", "RAM"]), "281226_JPR_BUS_AVB_RAM");
+  assert.equal(slug("281226_JPR_BUS_AV_AVB_RAM", "AV_AVB", "NONE", ["Ram Lal", "RAM"]), "281226_JPR_BUS_RAM");
+  assert.equal(slug("281226_jpr_bus_av_ram", "", "PKG_GFX", []), "281226_jpr_bus_pkg_gfx_ram");
+  assert.equal(slug("281226_JPR_BUS_RAM", "", "AV", ["Ram Lal", "RAM"]), "281226_JPR_BUS_AV_RAM");
+  assert.equal(slug("281226_JPR_BUS", "NONE", "AV", ["Ram Lal", "RAM"]), "281226_JPR_BUS_AV");
+  assert.equal(slug("281226_JPR_PM_LIVE_RAM", "", "AV", ["Ram Lal", "RAM"]), "281226_JPR_PM_LIVE_AV_RAM");
+  const two = ["Subhash Trivedi Trivedi", "SUBHASH"];
+  assert.equal(slug("281226_PAL_BUS_SUBHASH_TRIVEDI", "NONE", "AV", two), "281226_PAL_BUS_AV_SUBHASH_TRIVEDI");
+  assert.equal(slug("281226_JPR_PM_LIVE_AV_RAM", "", "PKG", ["Ram Lal", "RAM"]), "281226_JPR_PM_LIVE_PKG_RAM");
+  assert.equal(slug("281226_JPR_BUS_AV_AVB_RAM", "AV", "NONE", ["Ram Lal", "RAM"]), "281226_JPR_BUS_RAM");
+  assert.equal(slug("281226_JPR_BUS_AV_VO", "AV", "PKG", ["Rituraj Sharma", "VO"]), "281226_JPR_BUS_PKG_VO");
+  assert.equal(slug("", "", "AV", ["Ram Lal", "RAM"]), "");
+  for (const good of ["", "NONE", "AV", "AV_AVB", "VO_VOXPOP_SPL_GFX"]) assert.equal(problem(good), null, good);
+  for (const bad of ["AV_AV", "AV_NONE", "AV_", "XYZ", "AV_AVB_PKG_VO_GFX"]) assert.ok(problem(bad), bad);
+});
+
 test("No Visuals takes the type out of any slug, and only the type (owner, 26 Dec 2026)", async () => {
   const { withoutTypeInSlug, VISUAL_TYPES: types } = await import("./storyEntry");
   assert.equal(types[0].value, "NONE");

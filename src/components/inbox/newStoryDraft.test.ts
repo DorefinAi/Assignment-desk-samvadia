@@ -257,6 +257,19 @@ test("a story marked as having no footage says so in the panel", () => {
   assert.equal(fillFromMessages(EMPTY_NEW_STORY, [item], none, item).noFootage, true);
 });
 
+test("a story looked for again since loses its no-footage mark; the desk's own X stays", () => {
+  const nothing = { footage: { status: "none", path: null } as never }, found = { footage: { status: "found", path: "/Ajmer/x" } as never };
+  const [was, now] = [story("a", A, {}, nothing), story("a", A, {}, found)];
+  assert.ok(!unchanged(was, now));
+  assert.ok(!unchanged(was, story("a", A, {}, { footage: { status: "waiting", path: null } as never })));
+  const next = takeLatest(fillFromMessages(EMPTY_NEW_STORY, [was], new Set<EditedField>(), was), was, now).draft;
+  assert.equal(next.noFootage, undefined);
+  assert.equal(next.footagePath, "/Ajmer/x");
+  const off = takeLatest(shown({ noFootage: true, footagePath: null }), story("a", A, {}, found), story("a", A, { category: "Crime" }, found)).draft;
+  assert.equal(off.noFootage, true);
+  assert.equal(off.footagePath, null);
+});
+
 test("a draft whose reporter was emptied takes the reporter of a known reporter's message (owner, 26 Dec 2026)", () => {
   const empty = { ...EMPTY_NEW_STORY, story: "typed" };
   const filled = fillFromMessages(empty, [story("a", A, {}, { reporterId: "r9" })], new Set<EditedField>(["reporter", "story"]));
