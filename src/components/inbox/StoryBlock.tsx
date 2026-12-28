@@ -13,8 +13,8 @@ import { useCan } from "@/hooks/useCan";
 import { IntakeItem } from "@/types/desk";
 import { slugError } from "@/lib/slug";
 import { MONO } from "@/components/common/shared";
-import ThreadView from "./ThreadView";
-import { incomingCount } from "./threadModel";
+import ThreadView, { SourceTag } from "./ThreadView";
+import { cardTime, clockTime, incomingCount } from "./threadModel";
 
 const cardShadow = "0 1px 0.5px rgba(11, 20, 26, 0.13)";
 
@@ -138,6 +138,7 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
   }, [arrived, unread, item.id, markRead, visible]);
 
   const cameraCount = item.camera?.length ?? 0;
+  const cardAt = cardTime(item);
   // Both drives. Drive 20 only when there is something to ask it: a search under way or done, a folder picked by hand, or a slug and district.
   const refetch = async () => {
     setFetches((n) => n + 1);
@@ -220,16 +221,18 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
       tabIndex={-1}
       sx={{ "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: 2 },  flex: 1, minWidth: 0, flexShrink: 0, display: "flex", flexDirection: "column", borderRadius: "12px", backgroundColor: c.bubble, border: approved ? "2px solid" : "1px solid", borderColor: approved ? "success.main" : c.line, boxShadow: cardShadow, overflow: "hidden", cursor: available ? "grab" : "default", "& > * + *": { borderTop: "1px solid", borderColor: c.line } }}
     >
-      {/* Stage at the top, then the slug when there is one (owner, 24 Dec 2026) */}
-      <Box sx={{ px: 1.75, pt: 1, pb: 0.75 }}>
+      {/* One bar: where it came from, the slug, the stage and the time (owner, 28 Dec 2026) */}
+      <Box sx={{ px: 1.75, pt: 1, pb: 0.25 }}>
         <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}>
-          {mergedCount > 0 && <Typography sx={{ fontSize: "0.75rem", color: c.meta }}>Merged · {mergedCount + 1} stories</Typography>}
+          <SourceTag source={item.source} c={c} />
+          {slug && <Typography title={`Slug ${slug}`} sx={{ flex: 1, minWidth: 0, fontFamily: MONO, fontSize: "0.8125rem", lineHeight: 1.35, fontWeight: 700, overflowWrap: "anywhere" }}>{slug}</Typography>}
           <Typography component="span" sx={{ flexShrink: 0, ml: "auto", fontSize: "0.6875rem", fontWeight: 600, color: item.stage === "new" ? "#C2410C" : item.stage === "published" ? "success.main" : item.stage === "rejected" ? "error.main" : "text.primary" }}>
             {busy && <CircularProgress size={9} color="inherit" sx={{ mr: 0.5, verticalAlign: "-1px" }} />}
             {status}
           </Typography>
+          <Typography component="time" dateTime={cardAt} title={istStamp(Date.parse(cardAt))} sx={{ flexShrink: 0, color: c.meta, fontSize: "0.6875rem", fontVariantNumeric: "tabular-nums" }}>{clockTime(cardAt)}</Typography>
         </Box>
-        {slug && <Typography sx={{ mt: 0.25, fontFamily: MONO, fontSize: "0.8125rem", fontWeight: 700, overflowWrap: "anywhere" }}><Box component="span" sx={{ fontFamily: "inherit", fontWeight: 400, color: c.meta }}>Slug </Box>{slug}</Typography>}
+        {mergedCount > 0 && <Typography sx={{ ...note, mt: 0.25 }}>Merged · {mergedCount + 1} stories</Typography>}
         {item.sentBy && item.reporterId && item.sentBy.id !== item.reporterId && <Typography sx={{ ...note, mt: 0.25 }}>Reporter of this story: <Box component="span" sx={{ fontWeight: 600, color: "text.primary" }}>{item.reporterName}</Box></Typography>}
         {hint && !warn && <Typography sx={{ ...note, mt: 0.25 }}>{hint}</Typography>}
       </Box>

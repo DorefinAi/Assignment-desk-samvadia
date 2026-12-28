@@ -188,7 +188,7 @@ export const Album = React.memo(function Album({ tiles, deleted, onOpen, compact
   const videos = tiles.length - photos;
   const name = [photos && `${photos} ${photos === 1 ? "photo" : "photos"}`, videos && `${videos} ${videos === 1 ? "video" : "videos"}`].filter(Boolean).join(" and ");
   return (
-    <Box role="group" aria-label={name} sx={{ position: "relative", display: "grid", gridTemplateColumns: compact ? `repeat(${Math.min(shown.length, 2)}, minmax(0, 1fr))` : shown.length === 1 ? "1fr" : `repeat(2, minmax(0, ${TILE}px))`, gap: compact ? "3px" : `${GAP}px`, width: compact ? (shown.length === 1 ? 80 : 163) : ALBUM_WIDTH, maxWidth: "100%" }}>
+    <Box role="group" aria-label={name} sx={{ position: "relative", display: "grid", gridTemplateColumns: compact ? "repeat(auto-fill, minmax(80px, 1fr))" : shown.length === 1 ? "1fr" : `repeat(2, minmax(0, ${TILE}px))`, gap: compact ? "3px" : `${GAP}px`, width: compact ? shown.length * 83 - 3 : ALBUM_WIDTH, maxWidth: "100%" }}>
       {shown.map((file, i) => (
         <MediaTile key={file.id} file={file} aspect={compact ? "4 / 3" : tileAspect(shown.length, i, file)} wide={!compact && shown.length === 3 && i === 2} more={i === 3 ? more : 0} onOpen={() => onOpen(file)}>
           {file.messageId && deleted?.has(file.messageId) && <Box component="span" sx={{ position: "absolute", right: 4, bottom: 4, px: 0.625, borderRadius: "4px", backgroundColor: "#b3261e", color: "#fff", fontSize: "0.6875rem", lineHeight: 1.6 }}>Deleted</Box>}

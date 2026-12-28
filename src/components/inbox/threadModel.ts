@@ -266,3 +266,9 @@ export const sizeLabel = (mb: number) => (mb >= 10 ? `${Math.round(mb)} MB` : mb
 
 /** "1 photo", "2 photos" */
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** The time at the top of a story's card: its first message from the reporter */
+export function cardTime(item: Pick<IntakeItem, "messages" | "receivedAt">): string {
+  const sent = (item.messages ?? []).filter((m) => !isOutgoing(m)).map((m) => m.receivedAt);
+  return sent.length ? sent.reduce((a, b) => (Date.parse(b) < Date.parse(a) ? b : a)) : item.receivedAt;
+}

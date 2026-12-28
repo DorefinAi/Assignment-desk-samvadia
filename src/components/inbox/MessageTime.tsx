@@ -38,14 +38,14 @@ function Ticks({ message, c }: { message: ThreadMessage; c: ChatColors }) {
 }
 
 /** The time, plus "Taken in HH:MM" on a late reporter's message, or the ticks on a newsroom reply */
-export function TimeLine({ message, at, c }: { message: ThreadMessage; at: string; c: ChatColors }) {
-  const late = takenInLate(message);
+export function TimeLine({ message, at, c, hideTime = false, hideLate = false }: { message: ThreadMessage; at: string; c: ChatColors; /** The card says this time already */ hideTime?: boolean; hideLate?: boolean }) {
+  const late = hideLate ? null : takenInLate(message);
   return (
     <>
-      <time dateTime={at}>{clockTime(at)}</time>
+      {!hideTime && <time dateTime={at}>{clockTime(at)}</time>}
       {late && (
         <Box component="span" title={`Sent ${fullTime(message.receivedAt)}, taken in by Samvadia ${fullTime(late)}`}>
-          · Taken in <time dateTime={late}>{clockTime(late)}</time>
+          {hideTime ? "" : "· "}Taken in <time dateTime={late}>{clockTime(late)}</time>
         </Box>
       )}
       {isOutgoing(message) && <Ticks message={message} c={c} />}
@@ -56,10 +56,10 @@ export function TimeLine({ message, at, c }: { message: ThreadMessage; at: strin
 export const timeLineSx = (c: ChatColors) => ({ display: "inline-flex", alignItems: "center", gap: 0.5, fontSize: "0.6875rem", lineHeight: "15px", color: c.meta, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }) as const;
 
 /** WhatsApp's time stamp: floats to the end of the last line, or drops under it when the line is full */
-export function Stamp({ message, at, c }: { message: ThreadMessage; at: string; c: ChatColors }) {
+export function Stamp({ message, at, c, hideTime, hideLate }: { message: ThreadMessage; at: string; c: ChatColors; hideTime?: boolean; hideLate?: boolean }) {
   return (
     <Typography component="span" sx={{ ...timeLineSx(c), float: "right", position: "relative", top: 7, ml: 1.5, mb: "-2px" }}>
-      <TimeLine message={message} at={at} c={c} />
+      <TimeLine message={message} at={at} c={c} hideTime={hideTime} hideLate={hideLate} />
     </Typography>
   );
 }

@@ -6,7 +6,7 @@
 // Only shown when the backend sends `footage`.
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Box, Button, CircularProgress, IconButton, Tooltip, Typography } from "@mui/material";
-import { Check, ChevronDown, Copy, File, FileImage, FileVideo, FolderSearch, ImageOff, RefreshCw, VideoOff } from "lucide-react";
+import { CircleAlert, Check, ChevronDown, Copy, File, FileImage, FileVideo, FolderSearch, ImageOff, RefreshCw, VideoOff } from "lucide-react";
 import { Attachment, Footage, FootageFile, IntakeItem } from "@/types/desk";
 import { istClock, istStamp } from "@/lib/ist";
 import { MONO } from "@/components/common/shared";
@@ -181,6 +181,18 @@ function hint(item: IntakeItem, f: Footage): string | null {
   }
 }
 
+/** A small "!": what the search found and when it last looked, on hover, focus or a click (owner, 28 Dec 2026) */
+function AboutButton({ text, color }: { text: string; color: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Tooltip title={text} describeChild open={open} onOpen={() => setOpen(true)} onClose={() => setOpen(false)}>
+      <IconButton size="small" aria-label="About this footage" onClick={() => setOpen(true)} sx={{ p: 0.375, color }}>
+        <CircleAlert size={16} aria-hidden />
+      </IconButton>
+    </Tooltip>
+  );
+}
+
 export default function FootagePanel({ item, footage, meta, onRecheck, onPick, viewerContainer, sx, flat = false, compact = false, camera, cameraCount = 0 }: FootagePanelProps) {
   const [checking, setChecking] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -188,7 +200,7 @@ export default function FootagePanel({ item, footage, meta, onRecheck, onPick, v
   const [listOpen, setListOpen] = useState(false);
   /** The file open in the viewer, by key, so a refetch that adds stills keeps the same file open */
   const [openKey, setOpenKey] = useState<string | null>(null);
-  const note = cameraCount > 0 && !footage.path ? null : hint(item, footage);
+  const about = [cameraCount > 0 && !footage.path ? null : hint(item, footage), footage.checkedAt && `Last checked ${istStamp(new Date(footage.checkedAt).getTime())}.`].filter(Boolean).join(" ");
 
   useEffect(() => {
     if (!copied) return;
@@ -262,11 +274,16 @@ export default function FootagePanel({ item, footage, meta, onRecheck, onPick, v
           {[files.length > 0 ? `${files.length} on drive 20` : "", cameraCount > 0 ? `${cameraCount} on drive 19` : ""].filter(Boolean).join(" · ")}
         </Typography>}
         {failedPreviews > 0 && <Typography component="span" sx={{ fontSize: "0.75rem", color: "error.main" }}>{failedPreviews} without a preview</Typography>}
+        {about && <AboutButton text={about} color={footage.status === "not_found" ? "warning.main" : meta} />}
         <Box sx={{ flex: 1 }} />
         {onRecheck && (
-          <Button size="small" variant="outlined" onClick={recheck} disabled={checking} startIcon={checking ? <CircularProgress size={13} color="inherit" /> : <RefreshCw size={14} />} sx={quietButton}>
-            {checking ? "Fetching" : "Re-fetch"}
-          </Button>
+          <Tooltip title={checking ? "Fetching" : "Re-fetch"}>
+            <Box component="span" sx={{ display: "inline-flex" }}>
+              <IconButton size="small" onClick={recheck} disabled={checking} aria-label={checking ? "Fetching" : "Re-fetch"} sx={{ width: 32, height: 32, border: "1px solid", borderRadius: "8px", ...quietButton }}>
+                {checking ? <CircularProgress size={14} color="inherit" /> : <RefreshCw size={15} />}
+              </IconButton>
+            </Box>
+          </Tooltip>
         )}
         {onPick && (
           <Button size="small" variant="outlined" onClick={onPick} startIcon={<FolderSearch size={14} />} aria-haspopup="dialog" sx={quietButton}>
@@ -284,14 +301,6 @@ export default function FootagePanel({ item, footage, meta, onRecheck, onPick, v
             </IconButton>
           </Tooltip>
         </Box>
-      )}
-
-      {(note || footage.checkedAt) && (
-        <Typography sx={{ mt: 0.75, fontSize: "0.75rem", color: meta }}>
-          {note}
-          {note && footage.checkedAt ? " " : ""}
-          {footage.checkedAt && `Last checked ${istStamp(new Date(footage.checkedAt).getTime())}.`}
-        </Typography>
       )}
 
       {files.length > 0 && tiled && (
