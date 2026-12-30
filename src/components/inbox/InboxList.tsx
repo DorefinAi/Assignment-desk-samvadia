@@ -11,6 +11,7 @@ import { useNow } from "@/hooks/useNow";
 import { EmptyState, SOURCE_META, timeAgo } from "@/components/common/shared";
 import { useDesk } from "@/providers/DeskProvider";
 import ChatAvatar from "./ChatAvatar";
+import { LiveBadge } from "@/components/live/LivePeople";
 import { groupBySender, SenderGroup } from "./senderGroups";
 import { FootageMark } from "./footageMeta";
 import { KIND_LABEL } from "./StoryMeta";
@@ -172,6 +173,7 @@ const Row = React.memo(function Row({ group, active, time, c, onSelect, onMenu }
               <Box component="span" role="img" aria-label="Unknown sender" sx={{ display: "inline-flex", flexShrink: 0, color: "error.main" }}><CircleAlert size={15} aria-hidden /></Box>
             </Tooltip>
           )}
+          <LiveBadge chatKey={group.key} items={group.items} />
           <Typography sx={{ fontSize: "0.7rem", color: unread ? c.unread : c.meta, fontWeight: unread ? 600 : 400, flexShrink: 0 }}>{time}</Typography>
         </Box>
         <Box sx={{ display: "flex", alignItems: "center", gap: 1, minHeight: 20 }}>

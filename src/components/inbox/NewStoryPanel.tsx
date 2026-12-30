@@ -28,6 +28,8 @@ import { FileRows, MediaTile } from "./MediaGrid";
 import MediaViewer, { ViewerEntry } from "./MediaViewer";
 import { asAttachment, kindOf, missingNote } from "./FootagePanel";
 import CopyTextButton from "./CopyTextButton";
+import { LiveAlsoWorking } from "@/components/live/LivePeople";
+import { liveAction, setLiveDraft } from "@/lib/liveClient";
 import UploadDialog from "./UploadDialog";
 import { istStamp } from "@/lib/ist";
 import ReporterPicker from "./ReporterPicker";
@@ -400,8 +402,15 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
   }, [allowed, restored, reviewer]);
 
   /** The desk changed a field: the old error is about the story as it was (owner, 26 Dec 2026) */
-  const mark = (field: EditedField) => { setError(null); setEdited((current) => new Set(current).add(field)); };
+  const mark = (field: EditedField, byHand = true) => { if (byHand && field !== "footagePath") liveAction("edit_story"); setError(null); setEdited((current) => new Set(current).add(field)); };
   const patch = (next: Partial<NewStoryDraftState>) => setDraft((current) => ({ ...current, ...next }));
+
+  // Colleagues see on this story's card that somebody works on it; leaving Intake takes that off
+  const liveStory = target ?? dropped[0]?.id ?? null;
+  useEffect(() => {
+    setLiveDraft(liveStory);
+    return () => setLiveDraft(null);
+  }, [liveStory]);
 
   /** Goes up when the editor is emptied: an answer still on its way is about the story before */
   const round = useRef(0);
@@ -481,6 +490,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
     const ask = ++slugAsk.current;
     const parts = { reporterId: draft.reporterId, location: slugLocation, visualType: draft.visualType, newReporter, newName };
     setGenerating(true);
+    liveAction("generate_slug");
     setError(null); setCheck(null);
     try {
       const next = await generateSlug({ ...parts, text: slugText(dropped, draft), itemId: slugItem }, draft.slug ? [...tried.current, draft.slug] : tried.current);
@@ -489,7 +499,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
       tried.current.push(next.slug);
       setMade({ ...next, parts });
       setSlugNote(null);
-      mark("slug");
+      mark("slug", false);
       patch({ slug: next.slug });
     } catch (cause) {
       if (ask === slugAsk.current) setError(readable(cause, "The slug could not be made. Press Generate again, or type it."));
@@ -559,6 +569,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
     setError(null); setCheck(null); setRefusal(null);
     setDropped(next);
     fill(draft, next, edited, item);
+    liveAction("add_story");
   };
   // The Add button on a story does what a drop does (adjusted during render, not in an effect)
   const [taken, setTaken] = useState(0);
@@ -615,6 +626,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
     if (wrongType) setRefusal({ text: wrongType });
     const here = new Set(rows.map((row) => fileKey(row.file)));
     const came = new Set(files.filter((file) => isAllowedFile(file.name)).map(fileKey).filter((key) => !here.has(key))).size;
+    if (came) liveAction("attach_files");
     const paid = Math.min(owed, came);
     if (paid) setOwed(owed - paid);
     setRows((current) => {
@@ -744,6 +756,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
     const visualProblem = storyEntryProblem(draft.visualType);
     if (visualProblem) { setError(visualProblem); return; }
     sendingLock.current = true;
+    liveAction("send");
     setSending(true);
     setError(null); setCheck(null);
     // The story's own number before anything is asked: a draft opened again meanwhile finds this same story
@@ -1021,6 +1034,8 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
         <Box><Typography sx={{ fontSize: "0.9375rem", fontWeight: 700 }}>New story</Typography><Typography sx={{ fontSize: "0.75rem", color: "text.secondary" }}>Drag a message here or press Add on it, or start typing.</Typography></Box>
       </Box>
 
+      <LiveAlsoWorking itemIds={[...dropped.map((item) => item.id), ...(target ? [target] : [])]} />
+
       {/* Above the scrolling part, so it is always in view */}
       {refusal && <Box role="alert" sx={{ mx: 2, mt: 1.5, p: 1.25, border: "1px solid", borderColor: "warning.main", borderRadius: "8px", flexShrink: 0 }}>
         <Typography sx={{ fontSize: "0.8125rem", fontWeight: 600, color: "warning.main", overflowWrap: "anywhere" }}>{refusal.text}</Typography>
@@ -1136,7 +1151,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
             {!searchingFtp && suggestions.length > 0 && (
               <Box sx={{ mb: 1 }}>
                 <Typography sx={{ fontSize: "0.75rem", fontWeight: 600, mb: 0.5 }}>Suggested from FTP</Typography>
-                {suggestions.map((hit) => <Button key={hit.path} size="small" disabled={disabled} onClick={() => { mark("footagePath"); patch({ footagePath: hit.path, noFootage: undefined }); }} sx={{ display: "block", maxWidth: "100%", textTransform: "none", color: "text.primary", fontFamily: MONO, fontSize: "0.6875rem", overflowWrap: "anywhere" }}>{hit.name}</Button>)}
+                {suggestions.map((hit) => <Button key={hit.path} size="small" disabled={disabled} onClick={() => { liveAction("pick_folder"); mark("footagePath"); patch({ footagePath: hit.path, noFootage: undefined }); }} sx={{ display: "block", maxWidth: "100%", textTransform: "none", color: "text.primary", fontFamily: MONO, fontSize: "0.6875rem", overflowWrap: "anywhere" }}>{hit.name}</Button>)}
               </Box>
             )}
             {!visuals.files && !cameraShown.length && !draft.footagePath && !searchingFtp && !suggestions.length && <Typography sx={{ fontSize: "0.75rem", color: "text.secondary", mb: 1 }}>Dropped visuals and FTP matches appear here.</Typography>}
@@ -1220,7 +1235,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
         <Button variant="contained" disabled={disabled || !!sendProblem(draft) || !!slugProblem || lost || changed || waiting || removing || generating || behind || districtMissing} onClick={() => void send()} startIcon={sending ? <CircularProgress size={15} color="inherit" /> : <Upload size={15} />}>{sending ? "Sending…" : "Send to Octopus"}</Button>
       </Box>
 
-      {picker && <FootagePickerDialog currentFile={pickedFile} camera={cameraSide} searchKey={slug || "new-story"} ownDistrict={folder.code || draft.location} current={draft.footagePath} search={searchFootageNew} onClose={() => setPicker(false)} onSave={async (path) => { mark("footagePath"); patch({ footagePath: path, noFootage: undefined }); setPicker(false); return null; }} intro="Choose the drive, then the footage. Nothing on either drive is changed, moved or copied." />}
+      {picker && <FootagePickerDialog currentFile={pickedFile} camera={cameraSide} searchKey={slug || "new-story"} ownDistrict={folder.code || draft.location} current={draft.footagePath} search={searchFootageNew} onClose={() => setPicker(false)} onSave={async (path) => { if (path) liveAction("pick_folder"); mark("footagePath"); patch({ footagePath: path, noFootage: undefined }); setPicker(false); return null; }} intro="Choose the drive, then the footage. Nothing on either drive is changed, moved or copied." />}
       {uploading && <UploadDialog onAdd={addFiles} onClose={() => setUploading(false)} />}
       <MediaViewer entries={visuals.entries} index={viewIndex < 0 ? null : viewIndex} onIndex={(n) => setViewing(visuals.entries[n]?.file.id ?? null)} onClose={() => setViewing(null)} />
       {ask && (

@@ -15,6 +15,7 @@ import NewStoryPanel from "@/components/inbox/NewStoryPanel";
 import { EmptyState } from "@/components/common/shared";
 import ChangedAfterApproval from "@/components/inbox/ChangedAfterApproval";
 import PaneDivider from "@/components/inbox/PaneDivider";
+import { liveAction, setLiveChat } from "@/lib/liveClient";
 
 /** ?source=whatsapp|outlook|all from the overview's stat cards */
 const linkedSource = (s: string | null): SourceFilter | null => {
@@ -114,6 +115,7 @@ function Inbox({ linkedItem, linkedFrom, linkedQuery }: { linkedItem: string | n
     setMobileView("new");
   }, []);
   const select = (key: string) => {
+    liveAction("open_chat");
     setSelectedKey(key);
     setSelectedId(groups.find((group) => group.key === key)?.latest.id ?? null);
     setMobileView("chat");
@@ -138,9 +140,21 @@ function Inbox({ linkedItem, linkedFrom, linkedQuery }: { linkedItem: string | n
   const setList = (width: number) => { setListPref(width); remember(LIST_KEY, width); };
   const setEditor = (width: number) => { setEditorPref(width); remember(EDITOR_KEY, width); };
 
-  const toolbarProps = { items, tab, onTab: setTab, source, onSource: setSource, query, onQuery: setQuery };
+  const search = (text: string) => {
+    if (text.trim()) liveAction("search"); // that they searched, never what for
+    setQuery(text);
+  };
+  const toolbarProps = { items, tab, onTab: setTab, source, onSource: setSource, query, onQuery: search };
   const chatVisible = wide || (twoPane && mobileView !== "new") || mobileView === "chat";
   const editorVisible = wide || mobileView === "new";
+
+  // The chat on screen, for the others on the desk
+  const liveChat = chatVisible && selected ? selected.key : null;
+  const liveNewest = chatVisible && selected ? selected.latest.id : null;
+  useEffect(() => {
+    setLiveChat(liveChat, liveNewest);
+    return () => setLiveChat(null, null);
+  }, [liveChat, liveNewest]);
 
   return (
     <NewStoryProvider onOpen={openNew} onAdd={addToNew}>
@@ -161,15 +175,15 @@ function Inbox({ linkedItem, linkedFrom, linkedQuery }: { linkedItem: string | n
             "& > *": { minWidth: 0, minHeight: 0 },
           }}
         >
-          <Box sx={{ gridColumn: 1, gridRow: 1, display: twoPane || mobileView === "list" ? "block" : "none", height: "100%" }}>
-            <InboxList items={items} tab={tab} source={source} query={query} selectedKey={activeKey} onSelect={select} header={!twoPane ? <><InboxStackedFilters {...toolbarProps} /><ListSearch query={query} onQuery={setQuery} /></> : <ListSearch query={query} onQuery={setQuery} />} />
+          <Box data-live-region="chat-list" sx={{ gridColumn: 1, gridRow: 1, display: twoPane || mobileView === "list" ? "block" : "none", height: "100%" }}>
+            <InboxList items={items} tab={tab} source={source} query={query} selectedKey={activeKey} onSelect={select} header={!twoPane ? <><InboxStackedFilters {...toolbarProps} /><ListSearch query={query} onQuery={search} /></> : <ListSearch query={query} onQuery={search} />} />
           </Box>
           {twoPane && (
             <Box sx={{ gridColumn: 2, gridRow: 1, display: "grid" }}>
               <PaneDivider label="Resize reporter list" value={listWidth} min={LIST_MIN} max={Math.max(LIST_MIN, listMax)} onChange={setList} onReset={() => { setListPref(DEFAULT_LIST_WIDTH); remember(LIST_KEY, null); }} />
             </Box>
           )}
-          <Box ref={setViewerPane} sx={{ gridColumn: twoPane ? 3 : 1, gridRow: 1, display: chatVisible ? "block" : "none", height: "100%" }}>
+          <Box ref={setViewerPane} data-live-region="chat" sx={{ gridColumn: twoPane ? 3 : 1, gridRow: 1, display: chatVisible ? "block" : "none", height: "100%" }}>
             {selected ? <SenderConversation group={selected} visible={chatVisible} viewerContainer={viewerPane} highlight={query} onBack={!twoPane ? () => setMobileView("list") : undefined} /> : <EmptyState title="Choose a reporter" hint="Their WhatsApp messages and emails appear together here." />}
           </Box>
           {wide && (
@@ -177,7 +191,7 @@ function Inbox({ linkedItem, linkedFrom, linkedQuery }: { linkedItem: string | n
               <PaneDivider invert label="Resize New story" value={editorWidth} min={EDITOR_MIN} max={Math.max(EDITOR_MIN, editorLimit)} onChange={setEditor} onReset={() => { setEditorPref(DEFAULT_EDITOR_WIDTH); remember(EDITOR_KEY, null); }} />
             </Box>
           )}
-          <Box sx={{ gridColumn: wide ? 5 : twoPane ? 3 : 1, gridRow: 1, display: editorVisible ? "block" : "none", height: "100%" }}>
+          <Box data-live-region="new-story" sx={{ gridColumn: wide ? 5 : twoPane ? 3 : 1, gridRow: 1, display: editorVisible ? "block" : "none", height: "100%" }}>
             <NewStoryPanel incoming={incoming} onCreated={openCreated} onBack={!wide ? () => setMobileView(twoPane ? "chat" : "list") : undefined} backLabel={twoPane && !wide ? "Back to messages" : "Back to reporters"} />
           </Box>
         </Box>

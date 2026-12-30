@@ -30,6 +30,7 @@ export type ApiPermission =
   | "page.ftp"
   | "page.reporters"
   | "page.access"
+  | "page.live"
   | "desk.view"
   | "desk.review"
   | "desk.fetch"
@@ -46,6 +47,7 @@ const ROLE_DEFAULTS: Record<ApiPermission, Role[]> = {
   "page.ftp": ADMINS,
   "page.reporters": DESK_AND_UP,
   "page.access": ADMINS,
+  "page.live": ADMINS,
   "desk.view": EVERYONE,
   "desk.review": DESK_AND_UP,
   "desk.fetch": DESK_AND_UP,
@@ -65,6 +67,7 @@ export const DESK_PAGES: { path: string; label: string; key: ApiPermission; desk
   { path: "/feed", label: "RSS feed", key: "page.feed", deskData: true },
   { path: "/reporters", label: "Reporters", key: "page.reporters", deskData: true },
   { path: "/access", label: "Users and roles", key: "page.access", deskData: false },
+  { path: "/live", label: "Live", key: "page.live", deskData: true },
 ];
 
 /** Pages built from the story list (GET /desk/items); the backend refuses that list to anyone with none of them */
@@ -115,7 +118,8 @@ export type Permission =
   | "reporters.view"
   | "reporters.manage"
   | "access.view"
-  | "access.manage";
+  | "access.manage"
+  | "live.view";
 
 const RULES: Record<Permission, { label: string; needs: ApiPermission[]; roleGate?: Role[] }> = {
   "dashboard.view": { label: "See the overview", needs: ["page.dashboard", "desk.view"] },
@@ -141,6 +145,7 @@ const RULES: Record<Permission, { label: string; needs: ApiPermission[]; roleGat
   "access.view": { label: "See users and roles", needs: ["page.access"] },
   // GET /admin/users: users.manage + page.access
   "access.manage": { label: "Change users' roles", needs: ["users.manage"] },
+  "live.view": { label: "See live who is on the desk and what they do", needs: ["page.live", "desk.view"] },
 };
 
 export const can = (access: Access, permission: Permission) => {
@@ -162,6 +167,9 @@ export const canOpen = (access: Access, path: string) => {
 
 /** The page to send someone to when they land somewhere they can't open */
 export const homePage = (access: Access) => access.pages[0] ?? null;
+
+/** The page's own route ("/inbox" for "/inbox/123"); null for a path that is no desk page */
+export const deskRoute = (path: string) => pageOf(path)?.path ?? null;
 
 export const pageLabel = (path: string) => pageOf(path)?.label ?? "This page";
 

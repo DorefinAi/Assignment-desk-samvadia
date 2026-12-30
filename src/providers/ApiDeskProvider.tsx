@@ -18,6 +18,8 @@ import { addNotice, Notice, NoticeTone } from "@/lib/notices";
 import { DeskContext, DeskContextValue, contactKey, ReporterOption, SaveSenderInput, StoryCopy } from "./deskContext";
 import { addReporter, listReporters, Reporter, toReporter } from "@/lib/apiReporters";
 import { reporterCode } from "@/lib/storyEntry";
+import { LIVE_EVENTS, liveEvent, liveStreamLost } from "@/lib/liveClient";
+import LiveHere from "@/components/live/LiveHere";
 
 const SAVE_AFTER_MS = 700;
 const META_RETRIES = 4; // /desk/meta asked again after 5, 10, 20 and 40 s when it failed
@@ -622,6 +624,9 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     // The live stream needs desk.view and a page; without them only the poll below runs (and skips what it may not read)
     const events = deskView ? new EventSource(`${API_URL}/events?app=desk&recent=${STREAM_RECENT_S}`, { withCredentials: true }) : null;
     EVENT_TYPES.forEach((type) => events?.addEventListener(type, onEvent));
+    // Who else is on the desk: kept in its own store (lib/liveClient), never in this one
+    LIVE_EVENTS.forEach((type) => events?.addEventListener(type, (e: MessageEvent) => liveEvent(e.type, e.data)));
+    events?.addEventListener("error", liveStreamLost);
     // Connected at once: the stream itself brings what happened while the list was being read. Late, or again after a
     // break: whatever happened before that is only in the list
     const started = Date.now();
@@ -1508,5 +1513,10 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     [hasCamera, leaveOut, leaveOutFootage, saveSender, cameraVideosNew, footageOf, shownItems, toReview, folders, feed, runs, reviewer, role, access, users, reporters, notices, dismissNotice, setUserRole, refresh, updateDraft, readStory, saveStory, ensureReporter, resetSlug, generateSlug, setReporter, setTags, tagChoices, eventChoices, tagsUi, approve, mergeStories, unmergeStory, districtFlags, setDistrict, districtChoices, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, filters, setFilters, kindCounts, historyLoading, listFor, historyProblem, listError, storiesAllowed, districts, recheckFootage, setFootage, browseFtp, searchFootage, searchFootageNew, cameraLook, cameraVideos, setCamera, createStory, announce, markRead, markUnread]
   );
 
-  return <DeskContext.Provider value={value}>{children}</DeskContext.Provider>;
+  return (
+    <DeskContext.Provider value={value}>
+      {children}
+      {deskView && <LiveHere access={access} />}
+    </DeskContext.Provider>
+  );
 }

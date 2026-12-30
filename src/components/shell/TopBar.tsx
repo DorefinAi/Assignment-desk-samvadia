@@ -6,17 +6,20 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Box, Divider, IconButton, ListItemIcon, Menu, MenuItem, Tooltip, Typography } from "@mui/material";
-import { Contact, FolderTree, Inbox, LayoutDashboard, LogOut, Moon, Rss, ShieldCheck, Sun } from "lucide-react";
+import { Activity, Contact, FolderTree, Inbox, LayoutDashboard, LogOut, Moon, Rss, ShieldCheck, Sun } from "lucide-react";
 import VartamaanMark from "./VartamaanMark";
 import { useDesk } from "@/providers/DeskProvider";
 import { useThemeMode } from "@/providers/MuiProvider";
 import { Session } from "@/lib/auth";
 import { canOpen, homePage, ROLE_META } from "@/lib/rbac";
 import { needsDecision } from "@/types/desk";
+import { useLiveStatus } from "@/hooks/useLive";
+import { LiveNote, LiveStack } from "@/components/live/LivePeople";
 
 export default function TopBar({ session, onLogout }: { session: Session; onLogout: () => void }) {
   const pathname = usePathname();
   const { items, access, toReview: today, historyLoading } = useDesk();
+  const liveOn = useLiveStatus() === "on";
   const { mode, toggleTheme } = useThemeMode();
   const [accountAnchor, setAccountAnchor] = useState<HTMLElement | null>(null);
 
@@ -29,7 +32,9 @@ export default function TopBar({ session, onLogout }: { session: Session; onLogo
     { label: "RSS feed", Icon: Rss, path: "/feed" },
     { label: "Reporters", Icon: Contact, path: "/reporters" },
     { label: "Users and roles", Icon: ShieldCheck, path: "/access" },
-  ].filter((t) => canOpen(access, t.path));
+    { label: "Live", Icon: Activity, path: "/live" },
+    // Live is there only while the server answers it; the tab of the page being shown stays
+  ].filter((t) => canOpen(access, t.path) && (t.path !== "/live" || liveOn || pathname === t.path));
   // The mark goes to the first page this person may open, which is not always the overview
   const home = homePage(access) ?? "/dashboard";
 
@@ -38,6 +43,7 @@ export default function TopBar({ session, onLogout }: { session: Session; onLogo
   return (
     <Box
       component="header"
+      data-live-region="top-bar"
       sx={{ flexShrink: 0, display: "flex", alignItems: "center", gap: { xs: 1, md: 2 }, height: 56, px: { xs: 1.5, md: 2.5 }, backgroundColor: "background.paper", borderBottom: "1px solid", borderColor: "divider" }}
     >
       <Box component={Link} href={home} aria-label="Samvadia assignment desk, home" sx={{ display: "flex", alignItems: "center", gap: 1.25, color: "text.primary", textDecoration: "none", flexShrink: 0 }}>
@@ -123,6 +129,8 @@ export default function TopBar({ session, onLogout }: { session: Session; onLogo
         })}
       </Box>
 
+      <LiveStack />
+
       <Tooltip title={mode === "light" ? "Dark mode" : "Light mode"}>
         <IconButton onClick={toggleTheme} aria-label="Toggle dark mode" sx={iconButtonSx}>
           {mode === "light" ? <Moon size={18} /> : <Sun size={18} />}
@@ -156,6 +164,7 @@ export default function TopBar({ session, onLogout }: { session: Session; onLogo
         <Box sx={{ px: 2, py: 1 }}>
           <Typography sx={{ fontSize: "0.875rem", fontWeight: 600 }}>{session.username}</Typography>
           <Typography sx={{ fontSize: "0.75rem", color: "text.secondary" }}>{ROLE_META[session.role].label}</Typography>
+          <LiveNote />
         </Box>
         <Divider />
         <MenuItem

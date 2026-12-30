@@ -8,6 +8,7 @@ import { Box, Button, ButtonBase, CircularProgress, Dialog, DialogActions, Dialo
 import { ChevronRight, CornerLeftUp, File, Folder, HardDrive } from "lucide-react";
 import { CameraList, CameraQuery, CameraVideo, FootageSearch, FootageSearchQuery, FtpListing, IntakeItem } from "@/types/desk";
 import { isHelperFile } from "@/lib/footageFiles";
+import { liveAction } from "@/lib/liveClient";
 import { useDesk } from "@/providers/DeskProvider";
 import { istStamp } from "@/lib/ist";
 import { MONO } from "@/components/common/shared";
@@ -49,7 +50,10 @@ export default function FtpPickerDialog({ item, onClose }: { item: IntakeItem; o
       current={item.footage?.path ?? null}
       currentFile={files.length === 1 ? files[0].name : null}
       search={search}
-      onSave={(path) => setFootage(item.id, path)}
+      onSave={(path) => {
+        if (path) liveAction("pick_folder");
+        return setFootage(item.id, path);
+      }}
       onClose={onClose}
       dayLabel={"Story\u2019s day"}
     />

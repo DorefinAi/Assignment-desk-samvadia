@@ -31,6 +31,8 @@ import { useNewStory } from "./NewStoryDialog";
 import FtpPickerDialog from "./FtpPickerDialog";
 import { useChatColors } from "./chatTheme";
 import ChatAvatar from "./ChatAvatar";
+import { LiveBadge } from "@/components/live/LivePeople";
+import { liveAction } from "@/lib/liveClient";
 
 const STATUS: Record<IntakeItem["stage"], string> = { new: "To review", filing: "Sending to Octopus", filed: "Sending to Octopus", published: "In the feed", rejected: "Rejected" };
 export function storyStatus(item: Pick<IntakeItem, "stage" | "mergedCount" | "mergedFrom">): string {
@@ -179,6 +181,7 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
     rejectLock.current = false;
     setRejectBusy(false);
     if (ok) {
+      liveAction("reject");
       setRejecting(false);
       window.dispatchEvent(new CustomEvent(DRAFT_REMOVE, { detail: item.id }));
     }
@@ -232,6 +235,7 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
           {!!slug || <Box sx={{ flex: 1 }} />}
           {/* Why the story cannot go yet, on hover. A story whose files were not saved says it in words, below */}
           {warn && trouble && !unsaved && <HintMark text={trouble} label="Before this story can go" color="error.main" />}
+          <LiveBadge items={[item]} />
           <Typography component="span" sx={{ flexShrink: 0, fontSize: "0.6875rem", fontWeight: 600, color: item.stage === "new" ? "#C2410C" : item.stage === "published" ? "success.main" : item.stage === "rejected" ? "error.main" : "text.primary" }}>
             {busy && <CircularProgress size={9} color="inherit" sx={{ mr: 0.5, verticalAlign: "-1px" }} />}
             {status}

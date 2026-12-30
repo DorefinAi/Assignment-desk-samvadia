@@ -89,7 +89,7 @@ export default function DeskLayout({ children }: { children: React.ReactNode }) 
         <TopBar session={session} onLogout={signOut} />
         <Box sx={{ flex: 1, minHeight: 0, minWidth: 0, display: "flex", flexDirection: "column" }}>
           <DeskHeader />
-          <Box component="main" sx={{ flex: 1, minHeight: 0, overflowY: "auto", position: "relative" }}>
+          <Box component="main" data-live-region="page" sx={{ flex: 1, minHeight: 0, overflowY: "auto", position: "relative" }}>
             {canOpen(access, pathname) ? children : <BlockedPage label={pageLabel(pathname)} home={home} />}
           </Box>
         </Box>
