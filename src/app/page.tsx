@@ -1,9 +1,9 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Box, Button, IconButton, MenuItem, TextField, Typography } from "@mui/material";
-import { FolderTree, Inbox, Moon, Rss, Send, Sun } from "lucide-react";
+import { Box, Button, IconButton, InputAdornment, MenuItem, TextField, Typography } from "@mui/material";
+import { Eye, EyeOff, FolderTree, Inbox, Moon, Rss, Send, Sun } from "lucide-react";
 import { accessOf, signIn, signInWithApi, useSession } from "@/lib/auth";
 import { API_URL, apiEnabled } from "@/lib/api";
 import VartamaanMark from "@/components/shell/VartamaanMark";
@@ -88,6 +88,12 @@ const rise = (step: number) => ({
   animation: `loginRise 0.7s ${EASE} both`,
   animationDelay: `${0.05 + step * 0.08}s`,
 });
+// The sign-in card only fades in: a field that takes focus while its card still moves has its label and outline jump
+// (owner, 1 Jan 2027)
+const fadeIn = (step: number) => ({
+  animation: `loginFade 0.5s ${EASE} both`,
+  animationDelay: `${0.05 + step * 0.08}s`,
+});
 
 const istTime = () =>
   new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" });
@@ -97,6 +103,8 @@ export default function LoginPage() {
   const session = useSession();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const usernameRef = useRef<HTMLInputElement>(null);
   // Demo data only: the role is picked here so each view can be tried. With the backend, the account decides it.
   const [role, setRole] = useState<Role>("assignment_desk");
   const [error, setError] = useState("");
@@ -117,7 +125,10 @@ export default function LoginPage() {
   useEffect(() => {
     const first = setTimeout(() => {
       setClock(istTime());
-      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) setStep(FINAL_STEP);
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        setStep(FINAL_STEP);
+        usernameRef.current?.focus();  // no entrance, so no animationend to wait for
+      }
     }, 0);
     const clockTimer = setInterval(() => setClock(istTime()), 15000);
     let rundownTimer: ReturnType<typeof setInterval> | undefined;
@@ -174,7 +185,7 @@ export default function LoginPage() {
     "& .MuiSelect-icon": { color: C.ink3 },
     "& .MuiFormHelperText-root": { color: C.ink3, mx: 0.5 },
     "& input:-webkit-autofill": {
-      WebkitBoxShadow: `0 0 0 100px ${C.card} inset`,
+      WebkitBoxShadow: `0 0 0 100px ${C.field} inset`,  // a saved password keeps the field's own colour
       WebkitTextFillColor: C.ink,
       caretColor: C.ink,
     },
@@ -194,6 +205,7 @@ export default function LoginPage() {
         color: C.ink,
         overflow: "hidden",
         "@keyframes loginRise": { from: { opacity: 0, transform: "translateY(14px)" }, to: { opacity: 1, transform: "none" } },
+        "@keyframes loginFade": { from: { opacity: 0 }, to: { opacity: 1 } },
         "@keyframes loginTicker": { from: { transform: "translateX(0)" }, to: { transform: "translateX(-50%)" } },
         "@media (prefers-reduced-motion: reduce)": { "& *": { animation: "none !important", transition: "none !important" } },
       }}
@@ -329,7 +341,11 @@ export default function LoginPage() {
             display: "flex",
             flexDirection: "column",
             gap: 2.25,
-            ...rise(3),
+            ...fadeIn(3),
+          }}
+          // Username takes focus once the card is there, not while it appears
+          onAnimationEnd={(event) => {
+            if (event.target === event.currentTarget && !username && document.activeElement === document.body) usernameRef.current?.focus();
           }}
         >
           <Box>
@@ -341,8 +357,22 @@ export default function LoginPage() {
             </Typography>
           </Box>
 
-          <TextField label="Username" autoFocus autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} fullWidth sx={fieldSx} />
-          <TextField label="Password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} fullWidth sx={fieldSx} />
+          <TextField label="Username" inputRef={usernameRef} autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} fullWidth sx={fieldSx} />
+          <TextField
+            label="Password" type={showPassword ? "text" : "password"} autoComplete="current-password" value={password}
+            onChange={(e) => setPassword(e.target.value)} fullWidth sx={fieldSx}
+            slotProps={{ input: { endAdornment: (
+              <InputAdornment position="end">
+                <IconButton
+                  edge="end" size="small" aria-label={showPassword ? "Hide password" : "Show password"} aria-pressed={showPassword}
+                  onClick={() => setShowPassword((shown) => !shown)} onMouseDown={(event) => event.preventDefault()}
+                  sx={{ color: C.ink3, "&:hover": { color: C.ink } }}
+                >
+                  {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                </IconButton>
+              </InputAdornment>
+            ) } }}
+          />
           {!apiEnabled && (
             <TextField select label="Role (demo)" value={role} onChange={(e) => setRole(e.target.value as Role)} fullWidth helperText={ROLE_META[role].description} sx={fieldSx}>
               {ROLES.map((r) => (
