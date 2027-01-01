@@ -6,7 +6,7 @@
 // when it does not work the desk shows no live marks and goes on as before.
 import { API_URL, apiEnabled } from "./api";
 import { readSession } from "./auth";
-import { ActivityTab, ActivityTabs, applyActivity, cardsOf, chatKeyOf, CursorPoint, extendTrack, groupPeople, indexPeople, LiveAction, LiveIndex, LivePerson, LiveRegion, LiveScreen, NOBODY, PresenceTab, toBatch, Track, regionOf, userOf, worthTelling, withPresence } from "./livePeople";
+import { ActivityTab, ActivityTabs, applyActivity, cardsOf, chatKeyOf, CursorPoint, extendTrack, groupPeople, indexPeople, LiveAction, LiveAnchor, LiveSelf, LiveSpot, LiveIndex, LivePerson, LiveRegion, LiveScreen, NOBODY, PresenceTab, toBatch, Track, regionOf, userOf, worthTelling, withPresence } from "./livePeople";
 
 const BEAT_MS = 15000;
 const SLOW_MS = 60000;
@@ -17,7 +17,8 @@ const SETTLE_MS = 80;
 const GAP_MS = 250;
 /** After "too many" nothing but the beat goes out for this long */
 const REST_MS = 10000;
-const FLUSH_MS = 500;
+/** A moving cursor is one call in this long; the first move after a rest goes at once */
+const FLUSH_MS = 1000;
 const SAMPLE_MS = 25;
 const ANSWER_MS = 10000;
 /** As long as the server keeps a tab it does not hear from */
@@ -58,6 +59,17 @@ let me: string | null = null;
 let tabs: ActivityTabs = new Map();
 const usedBy = new Map<string, string>();
 
+/** The others' tabs that have this page, or the Live page, on screen */
+let viewers = new Set<string>();
+/** Somebody came to this page, or back to it: they get this cursor at once, also while it rests. The server keeps none
+ *  for a tab nobody was looking at, so it is sent again even when this tab was watched all along */
+function welcome() {
+  const before = viewers;
+  viewers = new Set(presence.filter((tab) => tab.user_id !== me && !tab.hidden && ((tab.page ?? null) === page || tab.page === "/live")).map((tab) => tab.client_id));
+  if (!shareOpen || ![...viewers].some((id) => !before.has(id))) return;
+  if (watched && pointer && !points.length) points.push({ at: performance.now(), ...pointer });
+  soon(0);
+}
 function showPresence() {
   me = userOf(presence, clientId) ?? me;
   const on = state.status === "on";
@@ -66,6 +78,7 @@ function showPresence() {
 /** A card that did not change keeps its object, and the list keeps its own when no card changed */
 function showCards() {
   for (const id of [...tracks.keys()]) if (!tabs.has(id)) tracks.delete(id);
+  for (const id of [...spots.keys()]) if (!tabs.has(id)) spots.delete(id);
   const next = me && state.status === "on" ? cardsOf(tabs, me, usedBy) : null;
   const was = state.cards;
   if (next === was || (next && was && next.length === was.length && next.every((card, n) => card === was[n]))) return;
@@ -82,6 +95,10 @@ function setStatus(status: LiveState["status"]) {
 const tracks = new Map<string, Track>();
 const cursorListeners = new Map<string, Set<() => void>>();
 const NO_TRACK: Track = [];
+const spots = new Map<string, LiveSpot>();
+const NO_SPOT: LiveSpot = { cursor: null, anchor: null };
+/** Where somebody's cursor rests now */
+export const liveSpot = (id: string) => spots.get(id) ?? NO_SPOT;
 export const liveTrack = (id: string) => tracks.get(id) ?? NO_TRACK;
 export function onLiveCursor(id: string, listener: () => void) {
   const set = cursorListeners.get(id) ?? new Set();
@@ -113,6 +130,7 @@ export function liveEvent(type: string, data: string) {
         presenceSeen = data;
         presence = people.filter((p): p is PresenceTab => typeof p?.client_id === "string" && typeof p?.user_id === "string");
         showPresence();
+        welcome();
       }
       tabs = withPresence(tabs, presence);
       showCards();
@@ -122,9 +140,15 @@ export function liveEvent(type: string, data: string) {
       const owner = step.used ? tabs.get(step.used)?.user_id : undefined;
       if (step.used && owner) usedBy.set(owner, step.used);
       const now = performance.now();
-      for (const { client_id, path } of step.paths) tracks.set(client_id, extendTrack(liveTrack(client_id), path, now));
+      if (step.full) spots.clear(); // after a pause: where somebody was before it is not where they are
+      for (const { client_id, path } of step.paths) {
+        tracks.set(client_id, extendTrack(liveTrack(client_id), path, now));
+        const { x, y } = path[path.length - 1];
+        spots.set(client_id, { ...liveSpot(client_id), cursor: { x, y } });
+      }
+      for (const { client_id, anchor } of step.anchors) spots.set(client_id, { ...liveSpot(client_id), anchor });
       showCards();
-      for (const { client_id } of step.paths) cursorListeners.get(client_id)?.forEach((listener) => listener());
+      for (const { client_id } of [...step.paths, ...step.anchors]) cursorListeners.get(client_id)?.forEach((listener) => listener());
     }
   } catch {
     // A message this desk cannot read changes nothing
@@ -156,6 +180,8 @@ let page: string | null = null;
 let chat: { key: string | null; item: string | null } = { key: null, item: null };
 let draft: string | null = null;
 let watchOpen = false;
+/** The others' cursors are drawn on the desk itself (LiveCursors) */
+let shareOpen = false;
 let action: LiveAction | null = null;
 let lastAction: { action: LiveAction; at: number } | null = null;
 
@@ -172,8 +198,18 @@ let watched = false;
 let points: CursorPoint[] = [];
 /** The newest position, when it came too soon after the one before to be collected */
 let skipped: CursorPoint | null = null;
-let flushTimer: ReturnType<typeof setInterval> | undefined;
+/** Where the pointer rests. Kept up to date on this computer also while nobody looks, and sent only when somebody
+ *  does: who comes back sees everybody at once, in the right place */
+let pointer: { x: number; y: number } | null = null;
+let flushTimer: ReturnType<typeof setTimeout> | undefined;
+function flushSoon() {
+  flushTimer ??= setTimeout(() => {
+    flushTimer = undefined;
+    if (points.length && !document.hidden) soon(0);
+  }, Math.max(SETTLE_MS, sentAt + FLUSH_MS - Date.now()));
+}
 
+const onPointer = (event: MouseEvent) => { pointer = { x: event.clientX / window.innerWidth, y: event.clientY / window.innerHeight }; };
 function onMove(event: MouseEvent) {
   const at = performance.now();
   const point = { at, x: event.clientX / window.innerWidth, y: event.clientY / window.innerHeight };
@@ -184,6 +220,24 @@ function onMove(event: MouseEvent) {
     points.push(point);
     skipped = null;
   }
+  flushSoon();
+}
+/** The page moved under a resting pointer: another row is under it now */
+function onScroll() {
+  const at = performance.now();
+  if (pointer && !(points.length && at - points[points.length - 1].at < SAMPLE_MS)) points.push({ at, ...pointer });
+  if (pointer) flushSoon();
+}
+/** The row, message or story under the pointer: its id and where in it, nothing it says */
+function anchorNow(): LiveAnchor | null {
+  if (!pointer || typeof document.elementFromPoint !== "function") return null;
+  const px = pointer.x * window.innerWidth;
+  const py = pointer.y * window.innerHeight;
+  const element = document.elementFromPoint(px, py)?.closest<HTMLElement>("[data-live-anchor]");
+  const box = element?.getBoundingClientRect();
+  if (!element || !box || !box.width || !box.height) return null;
+  const part = (n: number) => Math.round(Math.max(0, Math.min(1, n)) * 1000) / 1000;
+  return { id: element.dataset.liveAnchor ?? "", x: part((px - box.left) / box.width), y: part((py - box.top) / box.height) };
 }
 function takePoints() {
   if (skipped) points.push(skipped);
@@ -195,17 +249,19 @@ function takePoints() {
 function setWatched(on: boolean) {
   if (watched === on) return;
   watched = on;
-  points = [];
+  points = on && pointer ? [{ at: performance.now(), ...pointer }] : [];
   skipped = null;
-  clearInterval(flushTimer);
+  clearTimeout(flushTimer);
+  flushTimer = undefined;
   if (on) {
     window.addEventListener("pointermove", onMove, { passive: true });
     window.addEventListener("dragover", onMove, { passive: true }); // a story being dragged sends no pointermove
-    flushTimer = setInterval(() => { if (points.length && !document.hidden) soon(0); }, FLUSH_MS);
+    window.addEventListener("scroll", onScroll, { passive: true, capture: true });
     soon(0);
   } else {
     window.removeEventListener("pointermove", onMove);
     window.removeEventListener("dragover", onMove);
+    window.removeEventListener("scroll", onScroll, { capture: true });
   }
 }
 
@@ -234,7 +290,7 @@ const hereNow = (more: object) => ({
   chat_key: chat.key,
   mode: draft ? "work" : "view",
   hidden: document.hidden,
-  watch: watchOpen && !document.hidden,
+  watch: (watchOpen || shareOpen) && !document.hidden,
   leave: false,
   action: null,
   screen: null,
@@ -265,7 +321,7 @@ async function send() {
   action = null;
   const late = setTimeout(() => mine.abort(), ANSWER_MS);
   try {
-    const answer = await post(hereNow({ action: told, ...(seen ? { screen: screenNow(), cursor: takePoints() } : {}) }), { signal: mine.signal });
+    const answer = await post(hereNow({ action: told, ...(seen ? { screen: screenNow(), cursor: takePoints(), anchor: anchorNow() } : {}) }), { signal: mine.signal });
     if (sending !== mine || !answer) return;
     if (answer.status === 404) {
       gone = true;
@@ -357,6 +413,8 @@ export function startLive(): () => void {
     soon(0);
   };
   document.addEventListener("visibilitychange", now);
+  window.addEventListener("pointermove", onPointer, { passive: true });
+  window.addEventListener("dragover", onPointer, { passive: true });
   window.addEventListener("pagehide", leave);
   window.addEventListener("pageshow", back);
   const stopTicks = startTicks(() => { if (Date.now() >= beatAt) void send(); });
@@ -364,6 +422,8 @@ export function startLive(): () => void {
   soon();
   return () => {
     document.removeEventListener("visibilitychange", now);
+    window.removeEventListener("pointermove", onPointer);
+    window.removeEventListener("dragover", onPointer);
     window.removeEventListener("pagehide", leave);
     window.removeEventListener("pageshow", back);
     stopTicks();
@@ -379,6 +439,8 @@ export function startLive(): () => void {
     me = null; // the next person may sign in on this page without loading it again
     tabs = new Map();
     tracks.clear();
+    spots.clear();
+    viewers = new Set();
     usedBy.clear();
     action = null;
     lastAction = null;
@@ -405,6 +467,16 @@ export function setLiveDraft(item: string | null) {
   if (draft === item) return;
   draft = item;
   soon();
+}
+
+/** What this tab has open */
+export const liveSelf = (): LiveSelf => ({ page, chat_key: chat.key, item_id: draft ?? chat.item, mode: draft ? "work" : "view" });
+
+/** The others' cursors are shown on this desk, as in a shared document */
+export function setLiveShare(open: boolean) {
+  if (shareOpen === open) return;
+  shareOpen = open;
+  soon(0);
 }
 
 /** The Live page is open */

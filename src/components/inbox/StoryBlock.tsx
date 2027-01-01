@@ -202,6 +202,7 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
       component="section"
       aria-label={`Story ${item.draft.slug || item.draft.headline || item.id}${inDraft ? ", in New story" : ""}`}
       data-story={item.id}
+      data-live-anchor={`story:${item.id}`}
       draggable={available && !rejectBusy}
       onDragStart={(event: React.DragEvent<HTMLElement>) => {
         // Selected text dragged out of the card is just text, for whichever field it is dropped in

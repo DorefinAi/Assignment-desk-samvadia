@@ -22,6 +22,7 @@ import { addReporter, listReporters, Reporter, toReporter } from "@/lib/apiRepor
 import { reporterCode } from "@/lib/storyEntry";
 import { LIVE_EVENTS, liveEvent, liveStreamLost } from "@/lib/liveClient";
 import LiveHere from "@/components/live/LiveHere";
+import LiveCursors from "@/components/live/LiveCursors";
 
 const SAVE_AFTER_MS = 700;
 const META_RETRIES = 4; // /desk/meta asked again after 5, 10, 20 and 40 s when it failed
@@ -1502,7 +1503,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       if (current && res.counts) setToReview((res.counts.pending ?? 0) + (res.counts.held ?? 0));
     }).catch(() => undefined); // the number stays as it was
     void ask();
-    const timer = window.setInterval(() => void ask(), POLL_MS);
+    const timer = window.setInterval(() => { if (!document.hidden) void ask(); }, POLL_MS); // nobody reads it in a hidden tab
     return () => { current = false; window.clearInterval(timer); setToReview(null); };
   }, [plainList, storiesAllowed]);
 
@@ -1606,6 +1607,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     <DeskContext.Provider value={value}>
       {children}
       {deskView && <LiveHere access={access} />}
+      {deskView && <LiveCursors />}
     </DeskContext.Provider>
   );
 }

@@ -10,6 +10,7 @@ export interface PresenceTab {
   user_id: string;
   name: string;
   role: string;
+  page?: string | null;
   item_id: string | null;
   chat_key: string | null;
   mode: LiveMode;
@@ -18,6 +19,9 @@ export interface PresenceTab {
 
 export interface LiveRegion { name: string; x: number; y: number; w: number; h: number }
 export interface LiveScreen { w: number; h: number; regions: LiveRegion[] }
+/** The message, story or row under a cursor, and where in it (shares). Every desk finds the same one on its own screen,
+ *  so the cursor is right whatever the window size, filters or scroll */
+export interface LiveAnchor { id: string; x: number; y: number }
 export interface PathPoint { t: number; x: number; y: number }
 
 /** One browser tab, as the `activity` event sends it to the Live page. Its cursor is kept apart (see Track) */
@@ -34,6 +38,7 @@ export interface ActivityTab {
   action: string | null;
   action_at: string | null;
   screen: LiveScreen | null;
+  chat_key: string | null;
 }
 
 /** One person, however many tabs they have */
@@ -168,6 +173,10 @@ const pointsOf = (value: unknown): PathPoint[] => (Array.isArray(value) ? value 
   .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y))
   .map((p) => ({ t: Math.max(0, Number(p.t) || 0), x: share(p.x), y: share(p.y) }));
 
+function anchorOf(value: unknown): LiveAnchor | null {
+  return isObject(value) && typeof value.id === "string" ? { id: value.id, x: share(value.x), y: share(value.y) } : null;
+}
+
 /** The keys of a message that a card shows; the ones it does not have are left out */
 function fieldsOf(raw: Record<string, unknown>): Partial<ActivityTab> {
   const out: Partial<ActivityTab> = {};
@@ -185,13 +194,15 @@ function fieldsOf(raw: Record<string, unknown>): Partial<ActivityTab> {
   return out;
 }
 
-const EMPTY_TAB: Omit<ActivityTab, "client_id" | "user_id"> = { name: "Someone", role: "", page: null, item_id: null, mode: "view", hidden: false, since: null, action: null, action_at: null, screen: null };
+const EMPTY_TAB: Omit<ActivityTab, "client_id" | "user_id"> = { name: "Someone", role: "", page: null, item_id: null, mode: "view", hidden: false, since: null, action: null, action_at: null, screen: null, chat_key: null };
 
 export interface ActivityStep {
   /** The same map when nothing a card shows has changed */
   tabs: ActivityTabs;
   /** Cursor paths to play, by tab */
   paths: { client_id: string; path: PathPoint[] }[];
+  /** The row each cursor is on now, null for none; only the tabs whose row changed */
+  anchors: { client_id: string; anchor: LiveAnchor | null }[];
   /** The tab somebody has just used, so their card shows that one */
   used: string | null;
   /** The whole picture: tabs not in it are gone */
@@ -204,9 +215,9 @@ export interface ActivityStep {
 export function withPresence(tabs: ActivityTabs, presence: readonly PresenceTab[]): ActivityTabs {
   let same = tabs.size === presence.length;
   const next = new Map<string, ActivityTab>();
-  for (const { client_id, user_id, name, role, item_id, mode, hidden } of presence) {
+  for (const { client_id, user_id, name, role, page, item_id, chat_key, mode, hidden } of presence) {
     const had = tabs.get(client_id);
-    const now = { client_id, user_id, name: name || "Someone", role, item_id: item_id ?? null, mode, hidden };
+    const now = { client_id, user_id, name: name || "Someone", role, page: page === undefined ? had?.page ?? null : page, item_id: item_id ?? null, chat_key: chat_key ?? null, mode, hidden };
     if (had && (Object.keys(now) as (keyof typeof now)[]).every((key) => had[key] === now[key])) next.set(client_id, had);
     else {
       next.set(client_id, { ...EMPTY_TAB, ...had, ...now });
@@ -219,19 +230,22 @@ export function withPresence(tabs: ActivityTabs, presence: readonly PresenceTab[
 /** One `activity` message on top of what is known. A change for a tab not heard of yet is kept without a card until
  *  presence says whose it is */
 export function applyActivity(tabs: ActivityTabs, message: unknown): ActivityStep {
-  const same: ActivityStep = { tabs, paths: [], used: null, full: false };
+  const same: ActivityStep = { tabs, paths: [], anchors: [], used: null, full: false };
   if (!isObject(message)) return same;
   if (Array.isArray(message.people)) {
     const next = new Map<string, ActivityTab>();
     const paths: ActivityStep["paths"] = [];
+    const anchors: ActivityStep["anchors"] = [];
     for (const raw of message.people.filter(isObject)) {
       const id = textOrNull(raw.client_id);
       if (!id || !raw.user_id) continue;
-      next.set(id, { ...EMPTY_TAB, user_id: "", ...fieldsOf(raw), client_id: id });
+      // The open chat comes with presence only: a full picture must not forget it
+      next.set(id, { ...EMPTY_TAB, user_id: "", chat_key: tabs.get(id)?.chat_key ?? null, ...fieldsOf(raw), client_id: id });
       const path = pointsOf([raw.cursor]);
       if (path.length) paths.push({ client_id: id, path });
+      anchors.push({ client_id: id, anchor: anchorOf(raw.anchor) });
     }
-    return { tabs: next, paths, used: null, full: true };
+    return { tabs: next, paths, anchors, used: null, full: true };
   }
   const id = textOrNull(message.client_id);
   if (!id) return same;
@@ -250,7 +264,7 @@ export function applyActivity(tabs: ActivityTabs, message: unknown): ActivitySte
   const was = had ?? { ...EMPTY_TAB, client_id: id, user_id: "" };
   const changed = !had || (Object.keys(fields) as (keyof ActivityTab)[]).some((key) => (key === "screen" ? JSON.stringify(fields.screen) !== JSON.stringify(was.screen) : fields[key] !== was[key]));
   const used = moved.length > 0 || ["action_at", "page", "item_id"].some((key) => key in message);
-  return { tabs: changed ? new Map(tabs).set(id, { ...was, ...fields }) : tabs, paths: path.length ? [{ client_id: id, path }] : [], used: used ? id : null, full: false };
+  return { tabs: changed ? new Map(tabs).set(id, { ...was, ...fields }) : tabs, paths: path.length ? [{ client_id: id, path }] : [], anchors: "anchor" in message ? [{ client_id: id, anchor: anchorOf(message.anchor) }] : [], used: used ? id : null, full: false };
 }
 
 /** One card per person. Of several tabs: the one just used, else one on screen, else the newest */
@@ -294,6 +308,45 @@ export function ago(iso: string | null, now: number): string {
 export function actionText(action: string | null, at: string | null, now: number): string {
   const text = action ? ACTION_TEXT[action as LiveAction] : undefined;
   return text ? [text, ago(at, now)].filter(Boolean).join(", ") : "";
+}
+
+// ─── The others' cursors on the desk itself ──────────────────────────────────
+
+/** What this tab has open, to compare with theirs */
+export interface LiveSelf { page: string | null; chat_key: string | null; item_id: string | null; mode: LiveMode }
+/** Where a cursor rests, kept apart from the tab: a moving cursor redraws no card */
+export interface LiveSpot { cursor: { x: number; y: number } | null; anchor: LiveAnchor | null }
+export interface LivePlace { anchor: LiveAnchor | null; region: { name: string; x: number; y: number } | null }
+
+/** Where somebody's cursor belongs on this desk; null when they look at something that is not on this screen. On a
+ *  row or story: that one. Between them: the same part of the page, and for a chat or New story only with the same open */
+export function placeOf(tab: ActivityTab, spot: LiveSpot, self: LiveSelf): LivePlace | null {
+  if (tab.hidden || !tab.page || tab.page !== self.page || !spot.cursor) return null;
+  if (spot.anchor) return { anchor: spot.anchor, region: null };
+  const { x, y } = spot.cursor;
+  const inside = (tab.screen?.regions ?? []).filter((r) => r.w > 0 && r.h > 0 && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
+  const region = inside.sort((a, b) => a.w * a.h - b.w * b.h)[0];
+  if (!region) return null;
+  if (region.name === "chat" && (!tab.chat_key || tab.chat_key !== self.chat_key)) return null;
+  if (region.name === "new-story" && !(tab.item_id && tab.item_id === self.item_id && tab.mode === "work" && self.mode === "work")) return null;
+  return { anchor: null, region: { name: region.name, x: (x - region.x) / region.w, y: (y - region.y) / region.h } };
+}
+
+/** White text reads on each. None is the purple of a story in New story */
+const PERSON_COLOURS = ["#1967D2", "#00796B", "#B93D0B", "#C2185B", "#3949AB", "#795548", "#00695C", "#6B6A12"];
+
+/** A colour per person, two people never the same while there are enough: by id, a taken one moves on to the next */
+export function personColours(ids: readonly string[]): ReadonlyMap<string, string> {
+  const out = new Map<string, string>();
+  const used = new Set<number>();
+  for (const id of [...new Set(ids)].sort()) {
+    let n = 0;
+    for (const ch of id) n = (n * 31 + ch.charCodeAt(0)) % PERSON_COLOURS.length;
+    for (let k = 0; k < PERSON_COLOURS.length && used.has(n); k++) n = (n + 1) % PERSON_COLOURS.length;
+    used.add(n);
+    out.set(id, PERSON_COLOURS[n]);
+  }
+  return out;
 }
 
 // ─── The cursor ──────────────────────────────────────────────────────────────

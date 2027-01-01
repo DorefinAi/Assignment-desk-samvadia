@@ -5,18 +5,19 @@
 import React from "react";
 import { Box, Theme, Tooltip, Typography, useMediaQuery } from "@mui/material";
 import { initials } from "@/components/inbox/chatTheme";
+import { isRole, ROLE_META } from "@/lib/rbac";
 import { useAlsoWorking, useLiveBadge, useLivePeople, useLiveStatus } from "@/hooks/useLive";
-import { namesText, onDeskText, stackOf } from "@/lib/livePeople";
+import { namesText, onDeskText, personColours, stackOf } from "@/lib/livePeople";
 
 const discSx = { borderRadius: "50%", display: "grid", placeItems: "center", flexShrink: 0, fontWeight: 700, lineHeight: 1 } as const;
 /** Solid, so one disc covers the edge of the one under it */
 const grey = (theme: Theme) => (theme.palette.mode === "dark" ? "#3A3A3A" : "#E4E6E8");
 
-/** Initials in a plain grey disc; pale when the person's tabs are all in the background */
-export function PersonDisc({ name, size, hidden = false }: { name: string; size: number; hidden?: boolean }) {
+/** Initials in a grey disc, or in the person's own colour where their cursor has it too; pale when the person's tabs are all in the background */
+export function PersonDisc({ name, size, hidden = false, colour }: { name: string; size: number; hidden?: boolean; colour?: string }) {
   return (
-    <Box component="span" aria-hidden sx={{ ...discSx, width: size, height: size, fontSize: size * 0.38, color: "text.primary", backgroundColor: grey }}>
-      <Box component="span" sx={{ opacity: hidden ? 0.45 : 1 }}>{initials(name)}</Box>
+    <Box component="span" aria-hidden sx={{ ...discSx, width: size, height: size, fontSize: size * 0.38, color: colour ? "#fff" : "text.primary", backgroundColor: colour ?? grey }}>
+      <Box component="span" sx={{ opacity: hidden ? (colour ? 0.7 : 0.45) : 1 }}>{initials(name)}</Box>
     </Box>
   );
 }
@@ -27,12 +28,13 @@ export function LiveStack() {
   const roomy = useMediaQuery((theme: Theme) => theme.breakpoints.up("sm"), { noSsr: true });
   if (!people.length) return null;
   const { shown, rest } = stackOf(people, roomy ? 4 : 2);
+  const colours = personColours(people.map((person) => person.user_id));
   const itemSx = { borderRadius: "50%", boxShadow: (theme: Theme) => `0 0 0 2px ${theme.palette.background.paper}`, "& + &": { ml: "-5px" } } as const;
   return (
     <Box component="ul" aria-label="Others on the desk" sx={{ display: "flex", alignItems: "center", flexShrink: 0, listStyle: "none", m: 0, p: 0 }}>
       {shown.map((person) => (
-        <Tooltip key={person.user_id} title={onDeskText(person)}>
-          <Box component="li" sx={itemSx}><PersonDisc name={person.name} size={28} hidden={person.hidden} /></Box>
+        <Tooltip key={person.user_id} title={`${onDeskText(person)}${isRole(person.role) ? ` (${ROLE_META[person.role].label})` : ""}`}>
+          <Box component="li" sx={itemSx}><PersonDisc name={person.name} size={28} hidden={person.hidden} colour={colours.get(person.user_id)} /></Box>
         </Tooltip>
       ))}
       {rest.length > 0 && (
@@ -70,5 +72,5 @@ export function LiveAlsoWorking({ itemIds }: { itemIds: readonly string[] }) {
 /** Account menu, for everyone while the feature is on */
 export function LiveNote() {
   if (useLiveStatus() !== "on") return null;
-  return <Typography sx={{ mt: 0.75, maxWidth: 220, fontSize: "0.6875rem", lineHeight: 1.45, color: "text.secondary" }}>Admins can see live activity: your page, open story and cursor.</Typography>;
+  return <Typography sx={{ mt: 0.75, maxWidth: 220, fontSize: "0.6875rem", lineHeight: 1.45, color: "text.secondary" }}>Everyone on the desk can see your page, open story and cursor while you work. Admins also see your last action.</Typography>;
 }

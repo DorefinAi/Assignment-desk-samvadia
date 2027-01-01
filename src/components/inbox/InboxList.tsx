@@ -12,6 +12,7 @@ import { EmptyState, SOURCE_META, timeAgo } from "@/components/common/shared";
 import { useDesk } from "@/providers/DeskProvider";
 import ChatAvatar from "./ChatAvatar";
 import { LiveBadge } from "@/components/live/LivePeople";
+import { chatKeyOf } from "@/lib/livePeople";
 import { groupBySender, SenderGroup } from "./senderGroups";
 import { FootageMark } from "./footageMeta";
 import { KIND_LABEL } from "./StoryMeta";
@@ -132,6 +133,7 @@ const Row = React.memo(function Row({ group, active, time, c, onSelect, onMenu }
         }
       }}
       aria-current={active ? "true" : undefined}
+      data-live-anchor={`chat:${chatKeyOf(group.key)}`}
       // Row sizes follow whatsapp-web-ui: 72px rows, 50px avatars, a full-width line between rows
       sx={{
         display: "flex",

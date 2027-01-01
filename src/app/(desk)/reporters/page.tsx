@@ -122,7 +122,7 @@ export default function ReportersPage() {
                 {rows.map((r) => {
                   const district = districts.find((d) => d.code === r.districtCode);
                   return (
-                    <Box component="tr" key={r.id} sx={{ color: r.active ? "text.primary" : "text.secondary" }}>
+                    <Box component="tr" key={r.id} data-live-anchor={`reporter:${r.id}`} sx={{ color: r.active ? "text.primary" : "text.secondary" }}>
                       <Box component="td" sx={{ fontWeight: 600 }}>{r.name}</Box>
                       <Box component="td" sx={{ fontFamily: MONO, fontWeight: 600 }}>{r.slugCode}</Box>
                       <Box component="td" sx={{ whiteSpace: "nowrap" }}>

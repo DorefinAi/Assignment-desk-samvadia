@@ -98,7 +98,7 @@ export default function LiveFeed() {
           {entries.map((story, i) => {
             const killed = story.kind === "kill";
             return (
-              <Box key={story.item_id} sx={{ display: "flex", gap: 1.5, alignItems: "flex-start", px: 2, py: 1.5, borderTop: i ? "1px solid" : "none", borderColor: "divider" }}>
+              <Box key={story.item_id} data-live-anchor={`feed:${story.item_id}`} sx={{ display: "flex", gap: 1.5, alignItems: "flex-start", px: 2, py: 1.5, borderTop: i ? "1px solid" : "none", borderColor: "divider" }}>
                 <Box sx={{ minWidth: 0, flex: 1 }}>
                   <Box component={Link} href={`/inbox?item=${story.item_id}`} sx={{ color: "text.primary", textDecoration: "none", "&:hover": { textDecoration: "underline" } }}>
                     <Typography sx={{ fontSize: "0.8125rem", fontWeight: 600, lineHeight: 1.45, overflowWrap: "anywhere" }}>{story.headline || story.title}</Typography>

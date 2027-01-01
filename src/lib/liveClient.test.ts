@@ -56,6 +56,63 @@ test("leave the Live page and return quickly: the cards are there without a new 
   assert.deepEqual(cards(), [["Priya", "/ftp", null]]);
 });
 
+test("everyone's desk looks while it is on screen, and a newcomer is answered at once, not at the next beat", async () => {
+  live.setLiveShare(true);
+  await pass(500);
+  assert.equal(sent[sent.length - 1].watch, true);
+  const before = sent.length;
+  presence(person("p", "Priya"));
+  await pass(500);
+  assert.equal(sent.length, before + 1);
+  activity({ client_id: "p", cursor: { x: 0.5, y: 0.5 }, cursor_path: [{ t: 0, x: 0.1, y: 0.1 }, { t: 5, x: 0.5, y: 0.5 }], anchor: { id: "story:s1", x: 0.2, y: 0.3 } });
+  assert.deepEqual(live.liveSpot("p"), { cursor: { x: 0.5, y: 0.5 }, anchor: { id: "story:s1", x: 0.2, y: 0.3 } });
+  presence(); // Priya left
+  assert.deepEqual(live.liveSpot("p"), { cursor: null, anchor: null });
+  live.setLiveShare(false);
+  await pass(500);
+  assert.equal(sent[sent.length - 1].watch, false);
+});
+
+test("who comes back sees a resting cursor at once, and never an old place", async () => {
+  const move = (x: number, y: number) => page.dispatchEvent(Object.assign(new Event("pointermove"), { clientX: x, clientY: y }));
+  move(100, 100);
+  move(700, 250); // nobody looks: nothing is sent
+  live.setLiveShare(true);
+  await pass(500);
+  assert.ok(sent.every((body) => !body.cursor.length));
+  answer = { status: 200, body: { watched: true, beat: 15 } };
+  await pass(15000);
+  await pass(600);
+  const shown = sent.flatMap((body) => body.cursor as { x: number; y: number }[]);
+  assert.deepEqual(shown.map(({ x, y }) => [x, y]), [[0.7, 0.5]]); // without moving again
+  presence(person("p", "Priya"));
+  activity({ client_id: "p", cursor_path: [{ t: 0, x: 0.1, y: 0.1 }], anchor: { id: "story:s1", x: 0, y: 0 } });
+  activity({ people: [{ ...person("p", "Priya"), page: "/inbox", cursor: null, anchor: null }] });
+  assert.deepEqual(live.liveSpot("p"), { cursor: null, anchor: null });
+  live.setLiveShare(false);
+});
+
+test("who looks away and is back before the next beat gets a resting cursor again, in one call", async () => {
+  live.setLiveShare(true);
+  answer = { status: 200, body: { watched: true, beat: 15 } };
+  page.dispatchEvent(Object.assign(new Event("pointermove"), { clientX: 300, clientY: 400 }));
+  presence(person("p", "Priya"));
+  await pass(1500);
+  await pass(1500);
+  const calls = sent.length;
+  presence(person("p", "Priya", { hidden: true })); // the server forgets this cursor now
+  await pass(500);
+  assert.equal(sent.length, calls); // nobody came: nothing to say
+  presence(person("p", "Priya"));
+  await pass(500);
+  assert.equal(sent.length, calls + 1);
+  assert.deepEqual(sent[calls].cursor, [{ t: 0, x: 0.3, y: 0.8 }]);
+  presence(person("p", "Priya", { item_id: "s2" })); // still here, another story: nothing more
+  await pass(500);
+  assert.equal(sent.length, calls + 1);
+  live.setLiveShare(false);
+});
+
 test("a second window, which gets only changes: everybody shows from presence, and changes add to it", () => {
   presence(person("p", "Priya", { item_id: "s1" }), person("r", "Rahul"));
   live.setLiveWatch(true);
@@ -103,7 +160,7 @@ test("a beat every fifteen seconds; none after the page is left, until it comes 
   assert.equal(sent[left].leave, false);
 });
 
-test("the pointer is collected only while somebody watches", async () => {
+test("the pointer is sent only while somebody watches: where it rests first, then each move once", async () => {
   const move = (x: number) => page.dispatchEvent(Object.assign(new Event("pointermove"), { clientX: x, clientY: 100 }));
   move(100);
   for (let n = 0; n < 16; n++) await pass(1000);
@@ -114,7 +171,7 @@ test("the pointer is collected only while somebody watches", async () => {
   assert.equal(sent.filter((body) => body.action === "open_chat").length, 1);
   move(250);
   for (let n = 0; n < 2; n++) await pass(500);
-  assert.deepEqual(sent.flatMap((body) => body.cursor), [{ t: 0, x: 0.25, y: 0.2 }]);
+  assert.deepEqual(sent.flatMap((body) => body.cursor), [{ t: 0, x: 0.1, y: 0.2 }, { t: 0, x: 0.25, y: 0.2 }]);
   const still = sent.length;
   for (let n = 0; n < 4; n++) await pass(500);
   assert.equal(sent.length, still); // it did not move

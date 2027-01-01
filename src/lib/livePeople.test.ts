@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { actionText, ActivityTabs, ago, alsoWorkingText, applyActivity, badgeText, cardsOf, chatKeyOf, cursorAt, extendTrack, groupPeople, holdersOf, indexPeople, isPlaying, onDeskText, PresenceTab, regionOf, stackOf, toBatch, Track, userOf, withPresence, worthTelling } from "./livePeople";
+import { actionText, ActivityTabs, ago, alsoWorkingText, applyActivity, badgeText, cardsOf, chatKeyOf, cursorAt, extendTrack, groupPeople, holdersOf, indexPeople, isPlaying, onDeskText, personColours, placeOf, PresenceTab, regionOf, stackOf, toBatch, Track, userOf, withPresence, worthTelling } from "./livePeople";
 
 const tab = (client: string, user: string, more: Partial<PresenceTab> = {}): PresenceTab => ({ client_id: client, user_id: user, name: user, role: "assignment_desk", item_id: null, chat_key: null, mode: "view", hidden: false, ...more });
 const near = (got: number | undefined, want: number) => assert.ok(got !== undefined && Math.abs(got - want) < 1e-6, `${got} is not ${want}`);
@@ -175,4 +175,41 @@ test("typing is told once in ten seconds, a send every time", () => {
   assert.equal(worthTelling("edit_story", { action: "edit_story", at: 0 }, 10000), true);
   assert.equal(worthTelling("edit_story", { action: "send", at: 0 }, 10), true);
   assert.equal(worthTelling("send", { action: "send", at: 0 }, 10), true);
+});
+
+test("a cursor is drawn on the row it is on, and only for what this desk also has open", () => {
+  const regions = [{ name: "page", x: 0, y: 0.1, w: 1, h: 0.9 }, { name: "chat-list", x: 0, y: 0.1, w: 0.25, h: 0.9 }, { name: "chat", x: 0.25, y: 0.1, w: 0.5, h: 0.9 }, { name: "new-story", x: 0.75, y: 0.1, w: 0.25, h: 0.9 }];
+  const message = { people: [{ ...tab("a", "Asha"), page: "/inbox", screen: { w: 1000, h: 800, regions }, cursor: { x: 0.125, y: 0.55 }, anchor: { id: "chat:c1", x: 0.5, y: 2 } }] };
+  const step = applyActivity(new Map(), message);
+  const asha = withPresence(step.tabs, [tab("a", "Asha", { chat_key: "c1", item_id: "s1" })]).get("a")!;
+  const self = { page: "/inbox", chat_key: "c1", item_id: "s1", mode: "view" as const };
+  assert.deepEqual(step.anchors, [{ client_id: "a", anchor: { id: "chat:c1", x: 0.5, y: 1 } }]);
+  const at = (x: number, y: number, more = {}) => placeOf(asha, { cursor: { x, y }, anchor: null }, { ...self, ...more });
+  assert.deepEqual(placeOf(asha, { cursor: { x: 0.1, y: 0.2 }, anchor: step.anchors[0].anchor }, self)?.anchor?.id, "chat:c1");
+  const list = at(0.125, 0.55)!.region!; // the smallest part it is in, not the page around it
+  assert.equal(list.name, "chat-list");
+  near(list.x, 0.5);
+  near(list.y, 0.5);
+  assert.equal(at(0.5, 0.5)?.region?.name, "chat");
+  assert.equal(at(0.5, 0.5, { chat_key: "c2" }), null); // another chat here
+  assert.equal(at(0.9, 0.5), null); // New story is everybody's own
+  assert.equal(placeOf({ ...asha, mode: "work" }, { cursor: { x: 0.9, y: 0.5 }, anchor: null }, { ...self, mode: "work" })?.region?.name, "new-story");
+  assert.equal(at(0.125, 0.55, { page: "/feed" }), null);
+  assert.equal(placeOf({ ...asha, hidden: true }, { cursor: { x: 0.1, y: 0.2 }, anchor: null }, self), null);
+  assert.equal(placeOf(asha, { cursor: null, anchor: null }, self), null);
+  assert.deepEqual(applyActivity(step.tabs, { client_id: "a", anchor: null }).anchors, [{ client_id: "a", anchor: null }]); // left every row
+});
+
+test("a full picture after a pause keeps which chat each person has open", () => {
+  const known = withPresence(new Map(), [tab("a", "Asha", { chat_key: "c1" })]);
+  const full = applyActivity(known, { people: [{ client_id: "a", user_id: "Asha", name: "Asha", page: "/inbox" }] });
+  assert.equal(full.tabs.get("a")?.chat_key, "c1");
+  assert.equal(full.tabs.get("a")?.page, "/inbox");
+});
+
+test("each person has their own colour, the same in any order", () => {
+  const colours = personColours(["u1", "u2", "u3", "u4", "u5"]);
+  assert.equal(new Set(colours.values()).size, 5);
+  assert.deepEqual([...personColours(["u5", "u3", "u1", "u4", "u2", "u2"])], [...colours]);
+  assert.equal(personColours(Array.from({ length: 20 }, (_, n) => `p${n}`)).size, 20);
 });
