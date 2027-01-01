@@ -102,8 +102,9 @@ export function signIn(username: string, role: Role) {
   store({ username, role });
 }
 
-/** Backend sign-in. Throws with the backend's message ("Wrong username or password.") on failure. */
-export async function signInWithApi(apiUrl: string, username: string, password: string) {
+/** Backend sign-in. Throws with the backend's message ("Wrong username or password.") on failure.
+ *  Gives the person's name, for the welcome. */
+export async function signInWithApi(apiUrl: string, username: string, password: string): Promise<string> {
   const res = await fetch(`${apiUrl}/auth/login`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username, password }) });
   const body = await res.json().catch(() => null);
   if (!res.ok) throw new Error(typeof body?.detail === "string" ? body.detail : "Could not sign in. Is the backend running?");
@@ -112,6 +113,7 @@ export async function signInWithApi(apiUrl: string, username: string, password: 
   if (!isRole(role)) throw new Error("This account is not for the assignment desk.");
   // Without the access fields the desk reads /me before showing anything
   store({ username: body.user.username, role, csrf: body.csrf_token, ...accessFields(body) });
+  return typeof body.user.name === "string" && body.user.name.trim() ? body.user.name.trim() : body.user.username;
 }
 
 let meRequest: Promise<boolean> | null = null;
