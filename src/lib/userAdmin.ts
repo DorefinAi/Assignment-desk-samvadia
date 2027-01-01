@@ -1,0 +1,67 @@
+// Rules for the users page (/access): the same limits the backend enforces on /admin/users, so the page only shows
+// what will work; the backend still decides. Reporter logins are made in the reporter portal, not here (the desk has no
+// reporter role).
+import { Access, canManageUser, Role } from "@/lib/rbac";
+import type { DeskUser } from "@/data/users";
+
+export interface NewUserInput {
+  name: string;
+  username: string;
+  password: string;
+  role: Role;
+  email?: string;
+}
+
+export type NewUserErrors = Partial<Record<"name" | "username" | "password" | "email" | "role", string>>;
+
+export const PASSWORD_MIN = 8;
+const USERNAME = /^[A-Za-z0-9._-]{3,64}$/;
+const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+
+/** A username from a name: "Ritika Sharma" -> "ritika.sharma"; only the letters the backend allows. */
+export function usernameFrom(name: string): string {
+  return name
+    .trim()
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^a-z0-9]+/g, ".")
+    .replace(/^\.+|\.+$/g, "")
+    .slice(0, 64);
+}
+
+/** What is wrong with the form, field by field; empty when it can be sent. */
+export function newUserErrors(input: NewUserInput, assignable: readonly Role[], taken: readonly string[] = []): NewUserErrors {
+  const errors: NewUserErrors = {};
+  if (!input.name.trim()) errors.name = "Type the person's name.";
+  const username = input.username.trim().toLowerCase();
+  if (!USERNAME.test(username)) errors.username = "3 to 64 letters, numbers, dots, dashes or underscores.";
+  else if (taken.some((t) => t.toLowerCase() === username)) errors.username = "That username is taken.";
+  if (input.password.length < PASSWORD_MIN) errors.password = `At least ${PASSWORD_MIN} characters.`;
+  const email = (input.email ?? "").trim();
+  if (email && !EMAIL.test(email)) errors.email = "That email address does not look right.";
+  if (!assignable.includes(input.role)) errors.role = "You cannot give this role.";
+  return errors;
+}
+
+/** The body POST /admin/users takes. */
+export function newUserBody(input: NewUserInput) {
+  const email = (input.email ?? "").trim().toLowerCase();
+  return {
+    name: input.name.trim(),
+    username: input.username.trim().toLowerCase(),
+    password: input.password,
+    role: input.role,
+    ...(email ? { email } : {}),
+  };
+}
+
+/** May this person remove, restore, re-role or reset the password of `user`? Never their own login. */
+export function canChange(access: Access, user: DeskUser, me: string): boolean {
+  return user.username !== me && canManageUser(access, user.role);
+}
+
+/** Active people first, then removed ones; each by name. */
+export function sortUsers(users: readonly DeskUser[]): { active: DeskUser[]; removed: DeskUser[] } {
+  const byName = (a: DeskUser, b: DeskUser) => a.name.localeCompare(b.name);
+  return { active: users.filter((u) => u.active).sort(byName), removed: users.filter((u) => !u.active).sort(byName) };
+}

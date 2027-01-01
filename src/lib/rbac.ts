@@ -144,7 +144,7 @@ const RULES: Record<Permission, { label: string; needs: ApiPermission[]; roleGat
   "reporters.manage": { label: "Add and edit reporters", needs: ["reporters.manage"] },
   "access.view": { label: "See users and roles", needs: ["page.access"] },
   // GET /admin/users: users.manage + page.access
-  "access.manage": { label: "Change users' roles", needs: ["users.manage"] },
+  "access.manage": { label: "Add, remove and change users", needs: ["users.manage"] },
   "live.view": { label: "See live who is on the desk and what they do", needs: ["page.live", "desk.view"] },
 };
 

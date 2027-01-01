@@ -8,6 +8,7 @@ import { buildInitialState, DeskState, INCOMING, toIncomingItem } from "@/data/i
 import { buildSlug, dayOf, LOCATIONS, relocateSlug, slugError, uniqueSlug } from "@/lib/slug";
 import { Access, assignableRoles, canManageUser, Role, ROLE_META } from "@/lib/rbac";
 import { DeskUser, USERS } from "@/data/users";
+import { canChange, NewUserInput, newUserBody, newUserErrors, PASSWORD_MIN } from "@/lib/userAdmin";
 import { apiEnabled } from "@/lib/api";
 import { addNotice, Notice, NoticeTone } from "@/lib/notices";
 import { DeskContext, DeskContextValue, RefreshResult, ReporterOption } from "./deskContext";
@@ -135,6 +136,42 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
       setState((s) => log(s, `Made ${target.name} ${ROLE_META[next].label.toLowerCase()}`));
     },
     [access, role, users]
+  );
+
+  // Demo data: the same rules as the backend, kept in memory only
+  const addUser = useCallback(
+    async (input: NewUserInput) => {
+      const errors = newUserErrors(input, access.assignable, users.map((u) => u.username));
+      const first = Object.values(errors)[0];
+      if (first) return first;
+      const body = newUserBody(input);
+      setUsers((list) => [...list, { id: `u-${Date.now()}`, name: body.name, username: body.username, role: body.role, active: true, email: body.email ?? null }]);
+      announce(`${body.name} can now sign in as ${body.username}.`);
+      return null;
+    },
+    [access, users, announce]
+  );
+
+  const setUserActive = useCallback(
+    async (userId: string, active: boolean) => {
+      const target = users.find((u) => u.id === userId);
+      if (!target || !canChange(access, target, reviewer)) return "You cannot change this person.";
+      setUsers((list) => list.map((u) => (u.id === userId ? { ...u, active } : u)));
+      announce(active ? `${target.name} can sign in again.` : `${target.name} is removed and signed out everywhere.`);
+      return null;
+    },
+    [access, users, reviewer, announce]
+  );
+
+  const resetUserPassword = useCallback(
+    async (userId: string, password: string) => {
+      const target = users.find((u) => u.id === userId);
+      if (!target || (target.username !== reviewer && !canManageUser(access, target.role))) return "You cannot change this person.";
+      if (password.length < PASSWORD_MIN) return `At least ${PASSWORD_MIN} characters.`;
+      announce(`${target.name}'s password is changed. They are signed out and sign in with the new one.`);
+      return null;
+    },
+    [access, users, reviewer, announce]
   );
 
   // WhatsApp media downloads
@@ -430,6 +467,9 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
       tagChoices: () => Promise.resolve(null),
       eventChoices: () => Promise.resolve(null),
       setUserRole,
+      addUser,
+      setUserActive,
+      resetUserPassword,
       refresh,
       updateDraft,
       ensureReporter,
@@ -486,7 +526,7 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
       markRead,
       markUnread,
     }),
-    [state, shownItems, notices, dismissNotice, announce, filters, setFilters, reporters, ensureReporter, reviewer, role, access, users, setUserRole, refresh, updateDraft, resetSlug, generateSlug, applyAi, cycleAiHeadline, approve, merge, unmerge, setDistrict, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, markRead, markUnread]
+    [state, shownItems, notices, dismissNotice, announce, filters, setFilters, reporters, ensureReporter, reviewer, role, access, users, setUserRole, addUser, setUserActive, resetUserPassword, refresh, updateDraft, resetSlug, generateSlug, applyAi, cycleAiHeadline, approve, merge, unmerge, setDistrict, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, markRead, markUnread]
   );
 
   return <DeskContext.Provider value={value}>{children}</DeskContext.Provider>;

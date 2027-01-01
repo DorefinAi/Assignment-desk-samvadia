@@ -1,0 +1,222 @@
+"use client";
+
+import React, { useState } from "react";
+import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, InputAdornment, MenuItem, TextField, Typography } from "@mui/material";
+import { Eye, EyeOff } from "lucide-react";
+import { useDesk } from "@/providers/DeskProvider";
+import { ROLE_META, Role } from "@/lib/rbac";
+import { NewUserErrors, newUserErrors, PASSWORD_MIN, usernameFrom } from "@/lib/userAdmin";
+import type { DeskUser } from "@/data/users";
+
+const paper = { paper: { sx: { borderRadius: "16px" } } };
+const titleSx = { fontSize: "1rem", fontWeight: 700, pb: 0.5 };
+const hintSx = { fontSize: "0.8125rem", color: "text.secondary", mb: 2 };
+
+/** A password field with the eye button, the same as the sign-in page */
+function PasswordField({ label, value, onChange, error, autoFocus }: { label: string; value: string; onChange: (v: string) => void; error?: string; autoFocus?: boolean }) {
+  const [shown, setShown] = useState(false);
+  return (
+    <TextField
+      size="small"
+      label={label}
+      type={shown ? "text" : "password"}
+      value={value}
+      autoFocus={autoFocus}
+      onChange={(e) => onChange(e.target.value)}
+      error={!!error}
+      helperText={error || `At least ${PASSWORD_MIN} characters. Tell it to the person yourself; it is not sent anywhere.`}
+      autoComplete="new-password"
+      slotProps={{
+        input: {
+          endAdornment: (
+            <InputAdornment position="end">
+              <IconButton size="small" edge="end" aria-label={shown ? "Hide password" : "Show password"} aria-pressed={shown} onMouseDown={(e) => e.preventDefault()} onClick={() => setShown((s) => !s)}>
+                {shown ? <EyeOff size={18} /> : <Eye size={18} />}
+              </IconButton>
+            </InputAdornment>
+          ),
+        },
+      }}
+    />
+  );
+}
+
+/** + Add user: name, username, password, role and email. Only roles this person may give are offered. */
+export function AddUserDialog({ onClose }: { onClose: () => void }) {
+  const { access, users, addUser } = useDesk();
+  const options = access.assignable;
+  const [name, setName] = useState("");
+  const [username, setUsername] = useState("");
+  const [usernameTouched, setUsernameTouched] = useState(false);
+  const [password, setPassword] = useState("");
+  const [email, setEmail] = useState("");
+  const [role, setRole] = useState<Role>(options.includes("assignment_desk") ? "assignment_desk" : options[options.length - 1]);
+  const [tried, setTried] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const input = { name, username, password, role, email };
+  const errors: NewUserErrors = newUserErrors(input, options, users.map((u) => u.username));
+  const shown = (key: keyof NewUserErrors) => (tried ? errors[key] : undefined);
+
+  const save = async () => {
+    setTried(true);
+    if (Object.keys(errors).length || busy) return;
+    setBusy(true);
+    setError(null);
+    const problem = await addUser(input);
+    setBusy(false);
+    if (problem) setError(problem);
+    else onClose();
+  };
+
+  return (
+    <Dialog open onClose={busy ? undefined : onClose} fullWidth maxWidth="sm" slotProps={paper}>
+      <Box component="form" noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        <DialogTitle sx={titleSx}>Add user</DialogTitle>
+        <DialogContent>
+          <Typography sx={hintSx}>They sign in to the desk with this username and password. You can remove the login or change the password later.</Typography>
+          {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+          <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" }, gap: 1.5, pt: 0.5 }}>
+            <TextField
+              size="small"
+              label="Name"
+              value={name}
+              autoFocus
+              onChange={(e) => {
+                setName(e.target.value);
+                if (!usernameTouched) setUsername(usernameFrom(e.target.value));
+              }}
+              error={!!shown("name")}
+              helperText={shown("name") || " "}
+            />
+            <TextField
+              size="small"
+              label="Username"
+              value={username}
+              onChange={(e) => {
+                setUsername(e.target.value.replace(/\s/g, ""));
+                setUsernameTouched(true);
+              }}
+              error={!!shown("username")}
+              helperText={shown("username") || " "}
+              autoComplete="off"
+              slotProps={{ htmlInput: { spellCheck: false, autoCapitalize: "none" } }}
+            />
+            <PasswordField label="Password" value={password} onChange={setPassword} error={shown("password")} />
+            <TextField select size="small" label="Role" value={role} onChange={(e) => setRole(e.target.value as Role)} error={!!shown("role")} helperText={shown("role") || ROLE_META[role].description}>
+              {options.map((r) => (
+                <MenuItem key={r} value={r}>
+                  {ROLE_META[r].label}
+                </MenuItem>
+              ))}
+            </TextField>
+            <TextField
+              size="small"
+              label="Email (optional)"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              error={!!shown("email")}
+              helperText={shown("email") || " "}
+              sx={{ gridColumn: { sm: "1 / -1" } }}
+            />
+          </Box>
+          {role === "super_admin" && (
+            <Alert severity="warning" sx={{ mt: 1 }}>
+              A super admin can do everything, including adding and removing other super admins.
+            </Alert>
+          )}
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2.5 }}>
+          <Button onClick={onClose} disabled={busy} sx={{ color: "text.primary" }}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="contained" disabled={busy || (tried && Object.keys(errors).length > 0)}>
+            {busy ? "Adding…" : "Add user"}
+          </Button>
+        </DialogActions>
+      </Box>
+    </Dialog>
+  );
+}
+
+/** Reset password: they are signed out everywhere and sign in with the new one. */
+export function PasswordDialog({ user, onClose }: { user: DeskUser; onClose: () => void }) {
+  const { resetUserPassword } = useDesk();
+  const [password, setPassword] = useState("");
+  const [tried, setTried] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const invalid = password.length < PASSWORD_MIN;
+
+  const save = async () => {
+    setTried(true);
+    if (invalid || busy) return;
+    setBusy(true);
+    setError(null);
+    const problem = await resetUserPassword(user.id, password);
+    setBusy(false);
+    if (problem) setError(problem);
+    else onClose();
+  };
+
+  return (
+    <Dialog open onClose={busy ? undefined : onClose} fullWidth maxWidth="xs" slotProps={paper}>
+      <Box component="form" noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        <DialogTitle sx={titleSx}>New password for {user.name}</DialogTitle>
+        <DialogContent>
+          <Typography sx={hintSx}>{user.name} is signed out on every device and signs in again with this password.</Typography>
+          {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+          <Box sx={{ display: "grid", pt: 0.5 }}>
+            <PasswordField label="New password" value={password} onChange={setPassword} error={tried && invalid ? `At least ${PASSWORD_MIN} characters.` : undefined} autoFocus />
+          </Box>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2.5 }}>
+          <Button onClick={onClose} disabled={busy} sx={{ color: "text.primary" }}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="contained" disabled={busy || (tried && invalid)}>
+            {busy ? "Saving…" : "Change password"}
+          </Button>
+        </DialogActions>
+      </Box>
+    </Dialog>
+  );
+}
+
+/** Remove: a confirm step. The login is switched off, not deleted, so their history keeps their name. */
+export function RemoveDialog({ user, onClose }: { user: DeskUser; onClose: () => void }) {
+  const { setUserActive } = useDesk();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const remove = async () => {
+    setBusy(true);
+    setError(null);
+    const problem = await setUserActive(user.id, false);
+    setBusy(false);
+    if (problem) setError(problem);
+    else onClose();
+  };
+
+  return (
+    <Dialog open onClose={busy ? undefined : onClose} fullWidth maxWidth="xs" slotProps={paper}>
+      <DialogTitle sx={titleSx}>Remove {user.name}?</DialogTitle>
+      <DialogContent>
+        <Typography sx={{ fontSize: "0.8125rem", color: "text.secondary" }}>
+          @{user.username} can no longer sign in and is signed out on every device now. Their past work keeps their name. You can restore the login later from Removed users.
+        </Typography>
+        {error && <Alert severity="error" sx={{ mt: 2 }}>{error}</Alert>}
+      </DialogContent>
+      <DialogActions sx={{ px: 3, pb: 2.5 }}>
+        <Button onClick={onClose} disabled={busy} sx={{ color: "text.primary" }}>
+          Cancel
+        </Button>
+        <Button variant="contained" color="error" onClick={() => void remove()} disabled={busy}>
+          {busy ? "Removing…" : "Remove"}
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}

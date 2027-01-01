@@ -7,6 +7,7 @@ import { createContext, useContext } from "react";
 import { ActivityEntry, CameraList, CameraLook, CameraQuery, ApproveOptions, ApproveOutcome, CreateStoryResult, NewStoryInput, District, DistrictChoice, DistrictFlags, EventChoice, FeedEntry, FetchRun, Footage, FootageSearch, FootageSearchQuery, FtpFolder, FtpListing, InboxFilters, IntakeItem, KindCounts, MergeOutcome, StoryDraft, TagChoices, TagEdit, TagName, TagSaveResult } from "@/types/desk";
 import { Access, Role } from "@/lib/rbac";
 import { DeskUser } from "@/data/users";
+import type { NewUserInput } from "@/lib/userAdmin";
 
 
 /** What one click on Refresh brought in */
@@ -66,6 +67,12 @@ export interface DeskContextValue {
   notices: Notice[];
   dismissNotice: (id: number) => void;
   setUserRole: (userId: string, role: Role) => void;
+  /** Make a login (users page). Resolves to an error to show, or null when made. */
+  addUser: (input: NewUserInput) => Promise<string | null>;
+  /** Remove (false: it cannot sign in and is signed out everywhere) or restore (true) a login. Error or null. */
+  setUserActive: (userId: string, active: boolean) => Promise<string | null>;
+  /** Give a login a new password; it is signed out everywhere. Error or null. */
+  resetUserPassword: (userId: string, password: string) => Promise<string | null>;
   refresh: () => RefreshResult;
   /** Save the popup's edits before Approve: only the fields given. `expected` is what the story must still hold; when it
    *  holds something else, nothing is saved. Resolves to the story as saved, or null (the notice says why). */

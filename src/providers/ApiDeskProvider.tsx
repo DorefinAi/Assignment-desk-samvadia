@@ -14,6 +14,7 @@ import { matchesFilters, rangeWindow, toIstIso } from "@/lib/ist";
 import { dayOf } from "@/lib/slug";
 import { Access, can, canLoadStories, isRole, Role } from "@/lib/rbac";
 import { DeskUser } from "@/data/users";
+import { NewUserInput, newUserBody } from "@/lib/userAdmin";
 import { addNotice, Notice, NoticeTone } from "@/lib/notices";
 import { DeskContext, DeskContextValue, contactKey, ReporterOption, SaveSenderInput, StoryCopy } from "./deskContext";
 import { addReporter, listReporters, Reporter, toReporter } from "@/lib/apiReporters";
@@ -102,6 +103,20 @@ interface Pending {
   patch: Partial<StoryDraft>;
   timer: ReturnType<typeof setTimeout> | null;
 }
+
+/** A login as GET/POST/PATCH /admin/users sends it */
+interface ApiUser {
+  id: string;
+  name: string;
+  username: string;
+  role: string;
+  email?: string | null;
+  active?: boolean;
+}
+
+/** A role this desk does not know (a newer backend) is left out of the list */
+const toDeskUser = (u: ApiUser): DeskUser | null =>
+  isRole(u.role) ? { id: u.id, name: u.name, username: u.username, role: u.role, active: u.active !== false, email: u.email ?? null } : null;
 
 export default function ApiDeskProvider({ reviewer, access, children }: { reviewer: string; access: Access; children: ReactNode }) {
   const role = access.role;
@@ -516,13 +531,13 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     const [rep, fetched, people, dist] = await Promise.allSettled([
       reportersAllowed ? api<{ reporters: ApiReporter[] }>("/desk/reporters?limit=1000") : Promise.reject(),
       deskView ? api<{ runs: { id: number; source: FetchRun["source"]; added: number; titles: string[]; at: string }[] }>("/desk/fetch-runs") : Promise.reject(),
-      usersAllowed ? api<{ users: { id: string; name: string; username: string; role: string }[] }>("/admin/users") : Promise.reject(),
+      usersAllowed ? api<{ users: ApiUser[] }>("/admin/users") : Promise.reject(),
       deskView ? api<{ districts: ApiDistrict[] }>("/desk/districts") : Promise.reject(),
     ]);
     if (dist.status === "fulfilled" && Array.isArray(dist.value?.districts)) setDistricts(dist.value.districts.map(toDistrict).filter((d): d is District => d !== null));
     if (rep.status === "fulfilled") setReporters(rep.value.reporters.map((r) => ({ ...reporterOption(toReporter(r)), cityCode: r.district_code || r.city_code })));
     if (fetched.status === "fulfilled") setRuns(fetched.value.runs.map((r) => ({ ...r, id: String(r.id) })));
-    if (people.status === "fulfilled") setUsers(people.value.users.filter((u) => isRole(u.role)).map((u) => ({ id: u.id, name: u.name, username: u.username, role: u.role as Role })));
+    if (people.status === "fulfilled") setUsers(people.value.users.map(toDeskUser).filter((u): u is DeskUser => u !== null));
   }, [reportersAllowed, deskView, usersAllowed]);
 
   // First load, the side lists, and live updates from the backend
@@ -1215,6 +1230,56 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     [fail]
   );
 
+  /** One user as the server sent it, into the list (added or replacing the old copy) */
+  const keepUser = useCallback((raw: ApiUser) => {
+    const next = toDeskUser(raw);
+    if (next) setUsers((list) => (list.some((u) => u.id === next.id) ? list.map((u) => (u.id === next.id ? next : u)) : [...list, next]));
+  }, []);
+
+  const userError = (err: unknown, fallback: string) => (isForbidden(err) ? ACCESS_CHANGED : err instanceof Error ? err.message : fallback);
+
+  const addUser = useCallback(
+    async (input: NewUserInput) => {
+      try {
+        const res = await api<{ user: ApiUser }>("/admin/users", { method: "POST", body: newUserBody(input) });
+        keepUser(res.user);
+        setNotice(`${res.user.name} can now sign in as ${res.user.username}.`, "success");
+        return null;
+      } catch (err) {
+        return userError(err, "Could not add the user. Try again.");
+      }
+    },
+    [keepUser, setNotice]
+  );
+
+  const setUserActive = useCallback(
+    async (userId: string, active: boolean) => {
+      try {
+        const res = await api<{ user: ApiUser }>(`/admin/users/${userId}`, { method: "PATCH", body: { active } });
+        keepUser(res.user);
+        setNotice(active ? `${res.user.name} can sign in again.` : `${res.user.name} is removed and signed out everywhere.`, "success");
+        return null;
+      } catch (err) {
+        return userError(err, active ? "Could not restore the user. Try again." : "Could not remove the user. Try again.");
+      }
+    },
+    [keepUser, setNotice]
+  );
+
+  const resetUserPassword = useCallback(
+    async (userId: string, password: string) => {
+      try {
+        const res = await api<{ user: ApiUser }>(`/admin/users/${userId}`, { method: "PATCH", body: { password } });
+        keepUser(res.user);
+        setNotice(`${res.user.name}'s password is changed. They are signed out and sign in with the new one.`, "success");
+        return null;
+      } catch (err) {
+        return userError(err, "Could not change the password. Try again.");
+      }
+    },
+    [keepUser, setNotice]
+  );
+
   // ─── Footage (build 1) ─────────────────────────────────────────────────────
   const recheckFootage = useCallback(
     async (id: string) => {
@@ -1456,6 +1521,9 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       notices,
       dismissNotice,
       setUserRole,
+      addUser,
+      setUserActive,
+      resetUserPassword,
       refresh,
       updateDraft,
       readStory,
@@ -1510,7 +1578,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       createStory,
       announce,
     }),
-    [hasCamera, leaveOut, leaveOutFootage, saveSender, cameraVideosNew, footageOf, shownItems, toReview, folders, feed, runs, reviewer, role, access, users, reporters, notices, dismissNotice, setUserRole, refresh, updateDraft, readStory, saveStory, ensureReporter, resetSlug, generateSlug, setReporter, setTags, tagChoices, eventChoices, tagsUi, approve, mergeStories, unmergeStory, districtFlags, setDistrict, districtChoices, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, filters, setFilters, kindCounts, historyLoading, listFor, historyProblem, listError, storiesAllowed, districts, recheckFootage, setFootage, browseFtp, searchFootage, searchFootageNew, cameraLook, cameraVideos, setCamera, createStory, announce, markRead, markUnread]
+    [hasCamera, leaveOut, leaveOutFootage, saveSender, cameraVideosNew, footageOf, shownItems, toReview, folders, feed, runs, reviewer, role, access, users, reporters, notices, dismissNotice, setUserRole, addUser, setUserActive, resetUserPassword, refresh, updateDraft, readStory, saveStory, ensureReporter, resetSlug, generateSlug, setReporter, setTags, tagChoices, eventChoices, tagsUi, approve, mergeStories, unmergeStory, districtFlags, setDistrict, districtChoices, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, filters, setFilters, kindCounts, historyLoading, listFor, historyProblem, listError, storiesAllowed, districts, recheckFootage, setFootage, browseFtp, searchFootage, searchFootageNew, cameraLook, cameraVideos, setCamera, createStory, announce, markRead, markUnread]
   );
 
   return (
