@@ -100,6 +100,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
   const [dropped, setDropped] = useState<IntakeItem[]>([]);
   const [rows, setRows] = useState<Row[]>([]);
   const [picker, setPicker] = useState(false);
+  const [typesOpen, setTypesOpen] = useState(false);
   /** What Samvadia says to look at before this story goes, and the warnings already read for it */
   const [ask, setAsk] = useState<{ problems: SendWarning[]; confirmed: string[] } | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -1205,8 +1206,10 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
         </Box>
         <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 1 }}>
           <TextField select fullWidth size="small" label="Add Visual Type" value={typeList(draft.visualType)} disabled={disabled} error={needed && !draft.visualType} sx={{ gridColumn: "1 / -1" }}
-            onChange={(event) => setTypes(typesPicked(draft.visualType, event.target.value as unknown as string[]))}
-            slotProps={{ select: { multiple: true, renderValue: (value) => (
+            // One pick closes the list; another type is another click (owner, 2 Jan 2027). While it fades out its rows still take
+            // clicks: the second half of a double click must not change the pick
+            onChange={(event) => { if (!typesOpen) return; setTypes(typesPicked(draft.visualType, event.target.value as unknown as string[])); setTypesOpen(false); }}
+            slotProps={{ select: { multiple: true, open: typesOpen, onOpen: () => setTypesOpen(true), onClose: () => setTypesOpen(false), renderValue: (value) => (
               <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
                 {(value as string[]).map((type) => <Chip key={type} size="small" label={type === "NONE" ? "No Visuals" : type} disabled={disabled}
                   onDelete={() => setTypes(typeList(draft.visualType).filter((one) => one !== type).join("_"))}
