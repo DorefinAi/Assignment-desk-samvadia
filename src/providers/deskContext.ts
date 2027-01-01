@@ -73,8 +73,9 @@ export interface DeskContextValue {
   updateUser: (userId: string, input: EditUserInput) => Promise<string | null>;
   /** Remove (false: it cannot sign in and is signed out everywhere) or restore (true) a login. Error or null. */
   setUserActive: (userId: string, active: boolean) => Promise<string | null>;
-  /** Give a login a new password; it is signed out everywhere. Error or null. */
-  resetUserPassword: (userId: string, password: string) => Promise<string | null>;
+  /** Give a login a new password; it is signed out everywhere. One's own needs the current one, and this desk stays
+   *  signed in. Error or null. */
+  resetUserPassword: (userId: string, password: string, current?: string) => Promise<string | null>;
   refresh: () => RefreshResult;
   /** Save the popup's edits before Approve: only the fields given. `expected` is what the story must still hold; when it
    *  holds something else, nothing is saved. Resolves to the story as saved, or null (the notice says why). */

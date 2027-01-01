@@ -8,7 +8,7 @@
 //              /access-only login never gets refusals for the story list
 import React, { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApproveOptions, ApproveOutcome, CameraList, CameraLook, CameraQuery, CreateStoryResult, DEFAULT_FILTERS, NewStoryInput, District, DistrictChoice, DistrictFlags, FeedEntry, FetchRun, Footage, FootageSearch, FootageSearchQuery, FtpFolder, FtpListing, InboxFilters, IntakeItem, KindCounts, MergeOutcome, needsDecision, StoryDraft, TagChoices, TagEdit, TagName, TagSaveResult, EventChoice } from "@/types/desk";
-import { ACCESS_CHANGED, api, API_URL, ApiError, isForbidden } from "@/lib/api";
+import { ACCESS_CHANGED, api, API_URL, ApiError, isForbidden, userRefusal } from "@/lib/api";
 import { ApiFootage, ApiCameraVideo, toCameraVideo, ApiDistrict, ApiItem, ApiItemList, ApiMergeReply, ApiReporter, ApiUnmergeReply, checkFirst, withSenders, districtNeeded, itemOf, keepDetail, listTime, MERGE_MAX, mergeRefusal, createStoryItem, rejectBody, toDistrict, toDistrictFlags, toFootage, toFootageSearch, toFtpListing, toIntakeItem, toKindCounts } from "@/lib/apiItems";
 import { matchesFilters, rangeWindow, toIstIso } from "@/lib/ist";
 import { dayOf } from "@/lib/slug";
@@ -1227,9 +1227,9 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     (userId: string, next: Role) => {
       api(`/admin/users/${userId}`, { method: "PATCH", body: { role: next } })
         .then(() => setUsers((list) => list.map((u) => (u.id === userId ? { ...u, role: next } : u))))
-        .catch(fail);
+        .catch((err) => setNotice(userRefusal(err, "Could not change the role. Try again.")));
     },
-    [fail]
+    [setNotice]
   );
 
   /** One user as the server sent it, into the list (added or replacing the old copy) */
@@ -1237,8 +1237,6 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     const next = toDeskUser(raw);
     if (next) setUsers((list) => (list.some((u) => u.id === next.id) ? list.map((u) => (u.id === next.id ? next : u)) : [...list, next]));
   }, []);
-
-  const userError = (err: unknown, fallback: string) => (isForbidden(err) ? ACCESS_CHANGED : err instanceof Error ? err.message : fallback);
 
   const addUser = useCallback(
     async (input: NewUserInput) => {
@@ -1248,7 +1246,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
         setNotice(`${res.user.name} can now sign in as ${res.user.username}.`, "success");
         return null;
       } catch (err) {
-        return userError(err, "Could not add the user. Try again.");
+        return userRefusal(err, "Could not add the user. Try again.");
       }
     },
     [keepUser, setNotice]
@@ -1267,7 +1265,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
         setNotice(`${res.user.name} is saved.${"username" in body ? ` They now sign in as ${res.user.username}.` : ""}`, "success");
         return null;
       } catch (err) {
-        return userError(err, "Could not save the user. Try again.");
+        return userRefusal(err, "Could not save the user. Try again.");
       }
     },
     [users, reviewer, keepUser, setNotice]
@@ -1281,24 +1279,24 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
         setNotice(active ? `${res.user.name} can sign in again.` : `${res.user.name} is removed and signed out everywhere.`, "success");
         return null;
       } catch (err) {
-        return userError(err, active ? "Could not restore the user. Try again." : "Could not remove the user. Try again.");
+        return userRefusal(err, active ? "Could not restore the user. Try again." : "Could not remove the user. Try again.");
       }
     },
     [keepUser, setNotice]
   );
 
   const resetUserPassword = useCallback(
-    async (userId: string, password: string) => {
+    async (userId: string, password: string, current?: string) => {
       try {
-        const res = await api<{ user: ApiUser }>(`/admin/users/${userId}`, { method: "PATCH", body: { password } });
+        const res = await api<{ user: ApiUser }>(`/admin/users/${userId}`, { method: "PATCH", body: { password, ...(current ? { current_password: current } : {}) } });
         keepUser(res.user);
-        setNotice(`${res.user.name}'s password is changed. They are signed out and sign in with the new one.`, "success");
+        setNotice(res.user.username === reviewer ? "Your password is changed. You stay signed in here; your other devices are signed out." : `${res.user.name}'s password is changed. They are signed out and sign in with the new one.`, "success");
         return null;
       } catch (err) {
-        return userError(err, "Could not change the password. Try again.");
+        return userRefusal(err, "Could not change the password. Try again.");
       }
     },
-    [keepUser, setNotice]
+    [reviewer, keepUser, setNotice]
   );
 
   // ─── Footage (build 1) ─────────────────────────────────────────────────────

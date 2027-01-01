@@ -24,18 +24,25 @@ export function usernameFrom(name: string): string {
     .trim()
     .toLowerCase()
     .normalize("NFKD")
+    .replace(/\p{M}+/gu, "") // "Jérôme" is jerome, not je.ro.me
     .replace(/[^a-z0-9]+/g, ".")
     .replace(/^\.+|\.+$/g, "")
     .slice(0, 64);
 }
 
+/** A login that already has a username; only what the form needs to know of it */
+export type Taken = Pick<DeskUser, "username" | "name" | "active">;
+
 /** What is wrong with the form, field by field; empty when it can be sent. */
-export function newUserErrors(input: NewUserInput, assignable: readonly Role[], taken: readonly string[] = []): NewUserErrors {
+export function newUserErrors(input: NewUserInput, assignable: readonly Role[], taken: readonly Taken[] = []): NewUserErrors {
   const errors: NewUserErrors = {};
   if (!input.name.trim()) errors.name = "Type the person's name.";
   const username = input.username.trim().toLowerCase();
   if (!USERNAME.test(username)) errors.username = "3 to 64 letters, numbers, dots, dashes or underscores.";
-  else if (taken.some((t) => t.toLowerCase() === username)) errors.username = "That username is taken.";
+  else {
+    const other = taken.find((t) => t.username.toLowerCase() === username);
+    if (other) errors.username = other.active ? "That username is taken." : `It belongs to ${other.name}, who was removed. Restore them under Show removed users, or pick another.`;
+  }
   if (input.password.length < PASSWORD_MIN) errors.password = `At least ${PASSWORD_MIN} characters.`;
   const email = (input.email ?? "").trim();
   if (email && !EMAIL.test(email)) errors.email = "That email address does not look right.";
@@ -45,8 +52,8 @@ export function newUserErrors(input: NewUserInput, assignable: readonly Role[], 
 
 export type EditUserInput = Pick<NewUserInput, "name" | "username" | "role"> & { email: string };
 
-/** The same checks for a login that exists. `taken`: the other logins' usernames. Its own role may stay as it is. */
-export function editUserErrors(input: EditUserInput, user: DeskUser, assignable: readonly Role[], taken: readonly string[] = []): NewUserErrors {
+/** The same checks for a login that exists. `taken`: the other logins. Its own role may stay as it is. */
+export function editUserErrors(input: EditUserInput, user: DeskUser, assignable: readonly Role[], taken: readonly Taken[] = []): NewUserErrors {
   return newUserErrors({ ...input, password: "x".repeat(PASSWORD_MIN) }, input.role === user.role ? [user.role] : assignable, taken);
 }
 

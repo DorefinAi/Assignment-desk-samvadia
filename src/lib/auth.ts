@@ -43,12 +43,22 @@ export function accessOf(session: Session): Access | null {
 }
 
 function subscribe(listener: () => void) {
+  // Another tab stored the session. Its new username is this tab's too: the unsent story here follows it first
+  const stored = (event: StorageEvent) => {
+    if (event.key === KEY) followRename(parse(event.oldValue), parse(event.newValue));
+    listener();
+  };
   listeners.add(listener);
-  window.addEventListener("storage", listener);
+  window.addEventListener("storage", stored);
   return () => {
     listeners.delete(listener);
-    window.removeEventListener("storage", listener);
+    window.removeEventListener("storage", stored);
   };
+}
+
+/** The same sign-in (its CSRF token) under another username: an admin renamed this login */
+function followRename(from: Session | null, to: Session | null) {
+  if (from?.csrf && from.csrf === to?.csrf && from.username !== to.username) keepDraftOf(from.username, to.username);
 }
 
 function readRaw(): string | null {

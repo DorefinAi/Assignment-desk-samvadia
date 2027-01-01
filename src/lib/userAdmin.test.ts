@@ -11,13 +11,14 @@ test("a username from a name", () => {
   assert.equal(usernameFrom("  Ritika Sharma "), "ritika.sharma");
   assert.equal(usernameFrom("Mohit  K. Jain"), "mohit.k.jain");
   assert.equal(usernameFrom("सुनीता"), "");
+  assert.equal(usernameFrom("Jérôme Rao"), "jerome.rao");
 });
 
 test("the form is checked field by field", () => {
   assert.deepEqual(newUserErrors(form(), ROLES), {});
   const bad = newUserErrors(form({ name: " ", username: "a b", password: "short", email: "nope" }), ROLES);
   assert.deepEqual(Object.keys(bad).sort(), ["email", "name", "password", "username"]);
-  assert.equal(newUserErrors(form({ username: "RITIKA" }), ROLES, ["ritika"]).username, "That username is taken.");
+  assert.equal(newUserErrors(form({ username: "RITIKA" }), ROLES, [user("ritika", "admin")]).username, "That username is taken.");
 });
 
 test("an admin cannot give admin or super admin; a super admin can give any role", () => {
@@ -58,8 +59,13 @@ test("an edit sends only what changed, and keeps to the same rules", () => {
   assert.deepEqual(editUserBody({ ...same, username: " Mohit.J ", email: " " }, mohit), { username: "mohit.j", email: null });
   assert.deepEqual(editUserBody({ ...same, role: "chief_editor", name: "M Jain" }, mohit), { name: "M Jain", role: "chief_editor" });
   const admin = demoAccess("admin").assignable;
-  assert.deepEqual(editUserErrors(same, mohit, admin, ["ritika"]), {});
-  assert.ok(editUserErrors({ ...same, username: "Ritika" }, mohit, admin, ["ritika"]).username);
+  assert.deepEqual(editUserErrors(same, mohit, admin, [user("ritika", "admin")]), {});
+  assert.ok(editUserErrors({ ...same, username: "Ritika" }, mohit, admin, [user("ritika", "admin")]).username);
   assert.ok(editUserErrors({ ...same, role: "super_admin" }, mohit, admin).role);
   assert.deepEqual(editUserErrors({ ...same, role: "admin" }, { ...mohit, role: "admin" }, []), {}); // one's own role, left alone
+});
+
+test("a removed person's username says to restore them, not only that it is taken", () => {
+  const gone = { ...user("gone", "assignment_desk", false), name: "Gone Person" };
+  assert.match(newUserErrors(form({ username: "Gone" }), ROLES, [gone]).username ?? "", /Gone Person, who was removed\. Restore/);
 });

@@ -141,7 +141,7 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
   // Demo data: the same rules as the backend, kept in memory only
   const addUser = useCallback(
     async (input: NewUserInput) => {
-      const errors = newUserErrors(input, access.assignable, users.map((u) => u.username));
+      const errors = newUserErrors(input, access.assignable, users);
       const first = Object.values(errors)[0];
       if (first) return first;
       const body = newUserBody(input);
@@ -157,7 +157,7 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
       const target = users.find((u) => u.id === userId);
       const own = target?.username === reviewer;
       if (!target || (!own && !canChange(access, target, reviewer))) return "You cannot change this person.";
-      const first = Object.values(editUserErrors(input, target, own ? [] : access.assignable, users.filter((u) => u.id !== userId).map((u) => u.username)))[0];
+      const first = Object.values(editUserErrors(input, target, own ? [] : access.assignable, users.filter((u) => u.id !== userId)))[0];
       if (first) return first;
       const body = editUserBody(input, target);
       if (!body) return null;
@@ -181,11 +181,12 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
   );
 
   const resetUserPassword = useCallback(
-    async (userId: string, password: string) => {
+    async (userId: string, password: string, current?: string) => {
       const target = users.find((u) => u.id === userId);
       if (!target || (target.username !== reviewer && !canManageUser(access, target.role))) return "You cannot change this person.";
       if (password.length < PASSWORD_MIN) return `At least ${PASSWORD_MIN} characters.`;
-      announce(`${target.name}'s password is changed. They are signed out and sign in with the new one.`);
+      if (target.username === reviewer && !current) return "Type your current password.";
+      announce(target.username === reviewer ? "Your password is changed. You stay signed in here; your other devices are signed out." : `${target.name}'s password is changed. They are signed out and sign in with the new one.`);
       return null;
     },
     [access, users, reviewer, announce]

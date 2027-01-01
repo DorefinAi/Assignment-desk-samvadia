@@ -57,3 +57,8 @@ export const ACCESS_CHANGED = "Your access has changed, so the desk could not do
 
 /** A 403: refused for lack of permission, not because something went wrong */
 export const isForbidden = (err: unknown) => err instanceof ApiError && err.status === 403;
+
+/** What to say when a change to a user is refused. The backend says why when it is about the other person ("This person
+ *  has access you do not have"); only its general refusals mean that one's own access changed. */
+export const userRefusal = (err: unknown, fallback: string) =>
+  err instanceof ApiError && err.status === 403 && /^(Your role cannot|You cannot open)/.test(err.message) ? ACCESS_CHANGED : err instanceof Error ? err.message : fallback;

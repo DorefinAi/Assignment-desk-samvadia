@@ -13,7 +13,7 @@ const titleSx = { fontSize: "1rem", fontWeight: 700, pb: 0.5 };
 const hintSx = { fontSize: "0.8125rem", color: "text.secondary", mb: 2 };
 
 /** A password field with the eye button, the same as the sign-in page */
-function PasswordField({ label, value, onChange, error, autoFocus }: { label: string; value: string; onChange: (v: string) => void; error?: string; autoFocus?: boolean }) {
+function PasswordField({ label, value, onChange, error, autoFocus, current, hint }: { label: string; value: string; onChange: (v: string) => void; error?: string; autoFocus?: boolean; current?: boolean; hint?: string }) {
   const [shown, setShown] = useState(false);
   return (
     <TextField
@@ -24,8 +24,8 @@ function PasswordField({ label, value, onChange, error, autoFocus }: { label: st
       autoFocus={autoFocus}
       onChange={(e) => onChange(e.target.value)}
       error={!!error}
-      helperText={error || `At least ${PASSWORD_MIN} characters. Tell it to the person yourself; it is not sent anywhere.`}
-      autoComplete="new-password"
+      helperText={error || (current ? " " : hint ?? `At least ${PASSWORD_MIN} characters. Tell it to the person yourself; it is not sent anywhere.`)}
+      autoComplete={current ? "current-password" : "new-password"}
       slotProps={{
         input: {
           endAdornment: (
@@ -56,7 +56,7 @@ export function AddUserDialog({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState<string | null>(null);
 
   const input = { name, username, password, role, email };
-  const errors: NewUserErrors = newUserErrors(input, options, users.map((u) => u.username));
+  const errors: NewUserErrors = newUserErrors(input, options, users);
   const shown = (key: keyof NewUserErrors) => (tried ? errors[key] : undefined);
 
   const save = async () => {
@@ -154,7 +154,7 @@ export function EditUserDialog({ user, onClose }: { user: DeskUser; onClose: () 
 
   const roles = own ? [user.role] : access.assignable.includes(user.role) ? access.assignable : [user.role, ...access.assignable];
   const input = { name, username, role, email };
-  const errors = editUserErrors(input, user, own ? [] : access.assignable, users.filter((u) => u.id !== user.id).map((u) => u.username));
+  const errors = editUserErrors(input, user, own ? [] : access.assignable, users.filter((u) => u.id !== user.id));
   const invalid = Object.keys(errors).length > 0;
   const body = editUserBody(input, user);
 
@@ -195,6 +195,11 @@ export function EditUserDialog({ user, onClose }: { user: DeskUser; onClose: () 
             </TextField>
             <TextField size="small" label="Email (optional)" type="email" value={email} onChange={(e) => setEmail(e.target.value)} error={!!errors.email} helperText={errors.email || " "} />
           </Box>
+          {access.role === "super_admin" && !!body && ("username" in body || "email" in body) && (
+            <Alert severity="info" sx={{ mt: 1 }}>
+              The owner console matches Samvadia and Socia people by email, then username. Check this person there after saving.
+            </Alert>
+          )}
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2.5 }}>
           <Button onClick={onClose} disabled={busy} sx={{ color: "text.primary" }}>
@@ -211,19 +216,21 @@ export function EditUserDialog({ user, onClose }: { user: DeskUser; onClose: () 
 
 /** Reset password: they are signed out everywhere and sign in with the new one. */
 export function PasswordDialog({ user, onClose }: { user: DeskUser; onClose: () => void }) {
-  const { resetUserPassword } = useDesk();
+  const { resetUserPassword, reviewer } = useDesk();
+  const own = user.username === reviewer;
+  const [current, setCurrent] = useState("");
   const [password, setPassword] = useState("");
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const invalid = password.length < PASSWORD_MIN;
+  const invalid = password.length < PASSWORD_MIN || (own && !current);
 
   const save = async () => {
     setTried(true);
     if (invalid || busy) return;
     setBusy(true);
     setError(null);
-    const problem = await resetUserPassword(user.id, password);
+    const problem = await resetUserPassword(user.id, password, own ? current : undefined);
     setBusy(false);
     if (problem) setError(problem);
     else onClose();
@@ -232,12 +239,13 @@ export function PasswordDialog({ user, onClose }: { user: DeskUser; onClose: () 
   return (
     <Dialog open onClose={busy ? undefined : onClose} fullWidth maxWidth="xs" slotProps={paper}>
       <Box component="form" noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
-        <DialogTitle sx={titleSx}>New password for {user.name}</DialogTitle>
+        <DialogTitle sx={titleSx}>{own ? "Change your password" : `New password for ${user.name}`}</DialogTitle>
         <DialogContent>
-          <Typography sx={hintSx}>{user.name} is signed out on every device and signs in again with this password.</Typography>
+          <Typography sx={hintSx}>{own ? "You stay signed in here. Your other devices are signed out." : `${user.name} is signed out on every device and signs in again with this password.`}</Typography>
           {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
-          <Box sx={{ display: "grid", pt: 0.5 }}>
-            <PasswordField label="New password" value={password} onChange={setPassword} error={tried && invalid ? `At least ${PASSWORD_MIN} characters.` : undefined} autoFocus />
+          <Box sx={{ display: "grid", gap: 1, pt: 0.5 }}>
+            {own && <PasswordField label="Current password" value={current} onChange={setCurrent} error={tried && !current ? "Type your current password." : undefined} autoFocus current />}
+            <PasswordField label="New password" value={password} onChange={setPassword} error={tried && password.length < PASSWORD_MIN ? `At least ${PASSWORD_MIN} characters.` : undefined} hint={own ? `At least ${PASSWORD_MIN} characters.` : undefined} autoFocus={!own} />
           </Box>
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2.5 }}>
