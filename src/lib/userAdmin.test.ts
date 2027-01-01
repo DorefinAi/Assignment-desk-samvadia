@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { demoAccess, ROLES } from "./rbac";
-import { canChange, newUserBody, newUserErrors, NewUserInput, sortUsers, usernameFrom } from "./userAdmin";
+import { canChange, editUserBody, editUserErrors, newUserBody, newUserErrors, NewUserInput, sortUsers, usernameFrom } from "./userAdmin";
 import type { DeskUser } from "../data/users";
 
 const user = (username: string, role: DeskUser["role"], active = true): DeskUser => ({ id: username, name: username, username, role, active });
@@ -49,4 +49,17 @@ test("active people first, removed ones apart, each by name", () => {
   const { active, removed } = sortUsers([user("zed", "admin"), user("amy", "admin", false), user("bob", "chief_editor")]);
   assert.deepEqual(active.map((u) => u.username), ["bob", "zed"]);
   assert.deepEqual(removed.map((u) => u.username), ["amy"]);
+});
+
+test("an edit sends only what changed, and keeps to the same rules", () => {
+  const mohit = { ...user("mohit", "assignment_desk"), name: "Mohit Jain", email: "m@x.in" };
+  const same = { name: "Mohit Jain", username: "mohit", role: mohit.role, email: "m@x.in" };
+  assert.equal(editUserBody(same, mohit), null);
+  assert.deepEqual(editUserBody({ ...same, username: " Mohit.J ", email: " " }, mohit), { username: "mohit.j", email: null });
+  assert.deepEqual(editUserBody({ ...same, role: "chief_editor", name: "M Jain" }, mohit), { name: "M Jain", role: "chief_editor" });
+  const admin = demoAccess("admin").assignable;
+  assert.deepEqual(editUserErrors(same, mohit, admin, ["ritika"]), {});
+  assert.ok(editUserErrors({ ...same, username: "Ritika" }, mohit, admin, ["ritika"]).username);
+  assert.ok(editUserErrors({ ...same, role: "super_admin" }, mohit, admin).role);
+  assert.deepEqual(editUserErrors({ ...same, role: "admin" }, { ...mohit, role: "admin" }, []), {}); // one's own role, left alone
 });

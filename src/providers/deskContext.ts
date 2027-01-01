@@ -7,7 +7,7 @@ import { createContext, useContext } from "react";
 import { ActivityEntry, CameraList, CameraLook, CameraQuery, ApproveOptions, ApproveOutcome, CreateStoryResult, NewStoryInput, District, DistrictChoice, DistrictFlags, EventChoice, FeedEntry, FetchRun, Footage, FootageSearch, FootageSearchQuery, FtpFolder, FtpListing, InboxFilters, IntakeItem, KindCounts, MergeOutcome, StoryDraft, TagChoices, TagEdit, TagName, TagSaveResult } from "@/types/desk";
 import { Access, Role } from "@/lib/rbac";
 import { DeskUser } from "@/data/users";
-import type { NewUserInput } from "@/lib/userAdmin";
+import type { EditUserInput, NewUserInput } from "@/lib/userAdmin";
 
 
 /** What one click on Refresh brought in */
@@ -69,6 +69,8 @@ export interface DeskContextValue {
   setUserRole: (userId: string, role: Role) => void;
   /** Make a login (users page). Resolves to an error to show, or null when made. */
   addUser: (input: NewUserInput) => Promise<string | null>;
+  /** Change a login's name, username, email or role. Error or null. */
+  updateUser: (userId: string, input: EditUserInput) => Promise<string | null>;
   /** Remove (false: it cannot sign in and is signed out everywhere) or restore (true) a login. Error or null. */
   setUserActive: (userId: string, active: boolean) => Promise<string | null>;
   /** Give a login a new password; it is signed out everywhere. Error or null. */

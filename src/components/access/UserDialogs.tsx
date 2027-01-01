@@ -5,7 +5,7 @@ import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, 
 import { Eye, EyeOff } from "lucide-react";
 import { useDesk } from "@/providers/DeskProvider";
 import { ROLE_META, Role } from "@/lib/rbac";
-import { NewUserErrors, newUserErrors, PASSWORD_MIN, usernameFrom } from "@/lib/userAdmin";
+import { editUserBody, editUserErrors, NewUserErrors, newUserErrors, PASSWORD_MIN, usernameFrom } from "@/lib/userAdmin";
 import type { DeskUser } from "@/data/users";
 
 const paper = { paper: { sx: { borderRadius: "16px" } } };
@@ -134,6 +134,74 @@ export function AddUserDialog({ onClose }: { onClose: () => void }) {
           </Button>
           <Button type="submit" variant="contained" disabled={busy || (tried && Object.keys(errors).length > 0)}>
             {busy ? "Adding…" : "Add user"}
+          </Button>
+        </DialogActions>
+      </Box>
+    </Dialog>
+  );
+}
+
+/** Edit a login: name, username, role and email. The password has its own dialog. */
+export function EditUserDialog({ user, onClose }: { user: DeskUser; onClose: () => void }) {
+  const { access, users, reviewer, updateUser } = useDesk();
+  const own = user.username === reviewer;
+  const [name, setName] = useState(user.name);
+  const [username, setUsername] = useState(user.username);
+  const [email, setEmail] = useState(user.email ?? "");
+  const [role, setRole] = useState<Role>(user.role);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const roles = own ? [user.role] : access.assignable.includes(user.role) ? access.assignable : [user.role, ...access.assignable];
+  const input = { name, username, role, email };
+  const errors = editUserErrors(input, user, own ? [] : access.assignable, users.filter((u) => u.id !== user.id).map((u) => u.username));
+  const invalid = Object.keys(errors).length > 0;
+  const body = editUserBody(input, user);
+
+  const save = async () => {
+    if (invalid || busy || !body) return;
+    setBusy(true);
+    setError(null);
+    const problem = await updateUser(user.id, input);
+    setBusy(false);
+    if (problem) setError(problem);
+    else onClose();
+  };
+
+  return (
+    <Dialog open onClose={busy ? undefined : onClose} fullWidth maxWidth="sm" slotProps={paper}>
+      <Box component="form" noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        <DialogTitle sx={titleSx}>Edit {user.name}</DialogTitle>
+        <DialogContent>
+          {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+          <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" }, gap: 1.5, pt: 1 }}>
+            <TextField size="small" label="Name" value={name} autoFocus onChange={(e) => setName(e.target.value)} error={!!errors.name} helperText={errors.name || " "} />
+            <TextField
+              size="small"
+              label="Username"
+              value={username}
+              onChange={(e) => setUsername(e.target.value.replace(/\s/g, ""))}
+              error={!!errors.username}
+              helperText={errors.username || (username.toLowerCase() !== user.username ? "They sign in with this from now on. The password stays." : " ")}
+              autoComplete="off"
+              slotProps={{ htmlInput: { spellCheck: false, autoCapitalize: "none" } }}
+            />
+            <TextField select size="small" label="Role" value={role} disabled={own} onChange={(e) => setRole(e.target.value as Role)} error={!!errors.role} helperText={errors.role || (own ? "Only another admin can change your role." : ROLE_META[role].description)}>
+              {roles.map((r) => (
+                <MenuItem key={r} value={r}>
+                  {ROLE_META[r].label}
+                </MenuItem>
+              ))}
+            </TextField>
+            <TextField size="small" label="Email (optional)" type="email" value={email} onChange={(e) => setEmail(e.target.value)} error={!!errors.email} helperText={errors.email || " "} />
+          </Box>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2.5 }}>
+          <Button onClick={onClose} disabled={busy} sx={{ color: "text.primary" }}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="contained" disabled={busy || invalid || !body}>
+            {busy ? "Saving…" : "Save"}
           </Button>
         </DialogActions>
       </Box>

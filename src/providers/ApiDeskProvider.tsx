@@ -14,7 +14,8 @@ import { matchesFilters, rangeWindow, toIstIso } from "@/lib/ist";
 import { dayOf } from "@/lib/slug";
 import { Access, can, canLoadStories, isRole, Role } from "@/lib/rbac";
 import { DeskUser } from "@/data/users";
-import { NewUserInput, newUserBody } from "@/lib/userAdmin";
+import { EditUserInput, editUserBody, NewUserInput, newUserBody } from "@/lib/userAdmin";
+import { refreshMe } from "@/lib/auth";
 import { addNotice, Notice, NoticeTone } from "@/lib/notices";
 import { DeskContext, DeskContextValue, contactKey, ReporterOption, SaveSenderInput, StoryCopy } from "./deskContext";
 import { addReporter, listReporters, Reporter, toReporter } from "@/lib/apiReporters";
@@ -1252,6 +1253,25 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     [keepUser, setNotice]
   );
 
+  const updateUser = useCallback(
+    async (userId: string, input: EditUserInput) => {
+      const user = users.find((u) => u.id === userId);
+      const body = user && editUserBody(input, user);
+      if (!body) return null;
+      try {
+        const res = await api<{ user: ApiUser }>(`/admin/users/${userId}`, { method: "PATCH", body });
+        // One's own login: the desk knows itself by username, so the session takes the new one first
+        if (user.username === reviewer && "username" in body) await refreshMe();
+        keepUser(res.user);
+        setNotice(`${res.user.name} is saved.${"username" in body ? ` They now sign in as ${res.user.username}.` : ""}`, "success");
+        return null;
+      } catch (err) {
+        return userError(err, "Could not save the user. Try again.");
+      }
+    },
+    [users, reviewer, keepUser, setNotice]
+  );
+
   const setUserActive = useCallback(
     async (userId: string, active: boolean) => {
       try {
@@ -1522,6 +1542,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       dismissNotice,
       setUserRole,
       addUser,
+      updateUser,
       setUserActive,
       resetUserPassword,
       refresh,
@@ -1578,7 +1599,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
       createStory,
       announce,
     }),
-    [hasCamera, leaveOut, leaveOutFootage, saveSender, cameraVideosNew, footageOf, shownItems, toReview, folders, feed, runs, reviewer, role, access, users, reporters, notices, dismissNotice, setUserRole, addUser, setUserActive, resetUserPassword, refresh, updateDraft, readStory, saveStory, ensureReporter, resetSlug, generateSlug, setReporter, setTags, tagChoices, eventChoices, tagsUi, approve, mergeStories, unmergeStory, districtFlags, setDistrict, districtChoices, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, filters, setFilters, kindCounts, historyLoading, listFor, historyProblem, listError, storiesAllowed, districts, recheckFootage, setFootage, browseFtp, searchFootage, searchFootageNew, cameraLook, cameraVideos, setCamera, createStory, announce, markRead, markUnread]
+    [hasCamera, leaveOut, leaveOutFootage, saveSender, cameraVideosNew, footageOf, shownItems, toReview, folders, feed, runs, reviewer, role, access, users, reporters, notices, dismissNotice, setUserRole, addUser, updateUser, setUserActive, resetUserPassword, refresh, updateDraft, readStory, saveStory, ensureReporter, resetSlug, generateSlug, setReporter, setTags, tagChoices, eventChoices, tagsUi, approve, mergeStories, unmergeStory, districtFlags, setDistrict, districtChoices, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, filters, setFilters, kindCounts, historyLoading, listFor, historyProblem, listError, storiesAllowed, districts, recheckFootage, setFootage, browseFtp, searchFootage, searchFootageNew, cameraLook, cameraVideos, setCamera, createStory, announce, markRead, markUnread]
   );
 
   return (

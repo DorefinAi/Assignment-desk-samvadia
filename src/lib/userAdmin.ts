@@ -43,6 +43,25 @@ export function newUserErrors(input: NewUserInput, assignable: readonly Role[], 
   return errors;
 }
 
+export type EditUserInput = Pick<NewUserInput, "name" | "username" | "role"> & { email: string };
+
+/** The same checks for a login that exists. `taken`: the other logins' usernames. Its own role may stay as it is. */
+export function editUserErrors(input: EditUserInput, user: DeskUser, assignable: readonly Role[], taken: readonly string[] = []): NewUserErrors {
+  return newUserErrors({ ...input, password: "x".repeat(PASSWORD_MIN) }, input.role === user.role ? [user.role] : assignable, taken);
+}
+
+/** Only what changed, for PATCH /admin/users; null when nothing did. An emptied email is taken away. */
+export function editUserBody(input: EditUserInput, user: DeskUser) {
+  const next = { name: input.name.trim(), username: input.username.trim().toLowerCase(), role: input.role, email: input.email.trim().toLowerCase() };
+  const body = {
+    ...(next.name !== user.name ? { name: next.name } : {}),
+    ...(next.username !== user.username ? { username: next.username } : {}),
+    ...(next.role !== user.role ? { role: next.role } : {}),
+    ...(next.email !== (user.email ?? "") ? { email: next.email || null } : {}),
+  };
+  return Object.keys(body).length ? body : null;
+}
+
 /** The body POST /admin/users takes. */
 export function newUserBody(input: NewUserInput) {
   const email = (input.email ?? "").trim().toLowerCase();

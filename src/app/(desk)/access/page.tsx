@@ -1,18 +1,17 @@
 "use client";
 
 import React, { useState } from "react";
-import { Box, Button, IconButton, ListItemIcon, Menu, MenuItem, TextField, Tooltip, Typography } from "@mui/material";
-import { Check, KeyRound, Minus, MoreVertical, RotateCcw, UserMinus, UserPlus } from "lucide-react";
+import { Box, Button, IconButton, ListItemIcon, Menu, MenuItem, TextField, Typography } from "@mui/material";
+import { BookOpen, KeyRound, MoreVertical, Pencil, RotateCcw, UserMinus, UserPlus } from "lucide-react";
 import { useDesk } from "@/providers/DeskProvider";
-import { can, Permission, PERMISSIONS, Role, ROLE_META, ROLES } from "@/lib/rbac";
+import { can, Role, ROLE_META } from "@/lib/rbac";
 import { canChange, sortUsers } from "@/lib/userAdmin";
 import { Panel } from "@/components/common/shared";
-import { AddUserDialog, PasswordDialog, RemoveDialog } from "@/components/access/UserDialogs";
+import RoleGuide from "@/components/access/RoleGuide";
+import { AddUserDialog, EditUserDialog, PasswordDialog, RemoveDialog } from "@/components/access/UserDialogs";
 import type { DeskUser } from "@/data/users";
 
-const PERMISSION_KEYS = Object.keys(PERMISSIONS) as Permission[];
-
-type Open = { kind: "add" } | { kind: "password"; user: DeskUser } | { kind: "remove"; user: DeskUser } | null;
+type Open = { kind: "add" } | { kind: "guide" } | { kind: "edit"; user: DeskUser } | { kind: "password"; user: DeskUser } | { kind: "remove"; user: DeskUser } | null;
 
 const rowSx = (first: boolean) => ({ display: "flex", alignItems: "center", gap: 1.5, px: 2, py: 1.25, borderTop: first ? "none" : "1px solid", borderColor: "divider" });
 
@@ -44,8 +43,8 @@ function Who({ user, isYou, faded }: { user: DeskUser; isYou: boolean; faded?: b
   );
 }
 
-/** The ⋮ menu on a row: Change password, Remove */
-function RowMenu({ user, onPick }: { user: DeskUser; onPick: (open: Open) => void }) {
+/** The ⋮ menu on a row: Edit, Change password and, for the others, Remove */
+function RowMenu({ user, own = false, onPick }: { user: DeskUser; own?: boolean; onPick: (open: Open) => void }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const pick = (open: Open) => {
     setAnchor(null);
@@ -57,18 +56,24 @@ function RowMenu({ user, onPick }: { user: DeskUser; onPick: (open: Open) => voi
         <MoreVertical size={16} />
       </IconButton>
       <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: "bottom", horizontal: "right" }} transformOrigin={{ vertical: "top", horizontal: "right" }}>
+        <MenuItem onClick={() => pick({ kind: "edit", user })} sx={{ fontSize: "0.8125rem" }}>
+          <ListItemIcon>
+            <Pencil size={16} />
+          </ListItemIcon>
+          Edit details
+        </MenuItem>
         <MenuItem onClick={() => pick({ kind: "password", user })} sx={{ fontSize: "0.8125rem" }}>
           <ListItemIcon>
             <KeyRound size={16} />
           </ListItemIcon>
           Change password
         </MenuItem>
-        <MenuItem onClick={() => pick({ kind: "remove", user })} sx={{ fontSize: "0.8125rem", color: "error.main" }}>
+        {!own && <MenuItem onClick={() => pick({ kind: "remove", user })} sx={{ fontSize: "0.8125rem", color: "error.main" }}>
           <ListItemIcon sx={{ color: "error.main" }}>
             <UserMinus size={16} />
           </ListItemIcon>
           Remove
-        </MenuItem>
+        </MenuItem>}
       </Menu>
     </>
   );
@@ -91,16 +96,19 @@ export default function AccessPage() {
   };
 
   return (
-    <Box sx={{ px: { xs: 2, md: 3 }, py: 2.5, maxWidth: 1280, mx: "auto", display: "grid", gridTemplateColumns: { xs: "1fr", lg: "minmax(0, 0.9fr) minmax(0, 1.1fr)" }, gap: 2, alignItems: "start" }}>
+    <Box sx={{ px: { xs: 2, md: 3 }, py: 2.5, maxWidth: 860, mx: "auto" }}>
       <Panel
         title="People"
         hint={!canManage ? undefined : role === "super_admin" ? "You can add, remove and change anyone, other super admins too." : "You can add, remove and change people below admin."}
         action={
-          canManage && options.length > 0 ? (
-            <Button size="small" variant="contained" startIcon={<UserPlus size={16} />} onClick={() => setOpen({ kind: "add" })} sx={{ flexShrink: 0 }}>
-              Add user
+          <>
+            <Button size="small" variant="outlined" startIcon={<BookOpen size={16} />} onClick={() => setOpen({ kind: "guide" })} sx={{ flexShrink: 0, borderColor: "divider", color: "text.primary" }}>
+              Role guide
             </Button>
-          ) : undefined
+            {canManage && options.length > 0 && <Button size="small" variant="contained" startIcon={<UserPlus size={16} />} onClick={() => setOpen({ kind: "add" })} sx={{ flexShrink: 0 }}>
+              Add user
+            </Button>}
+          </>
         }
       >
         {!canManage && (
@@ -112,7 +120,7 @@ export default function AccessPage() {
           const isYou = user.username === reviewer;
           const editable = canChange(access, user, reviewer);
           return (
-            <Box key={user.id} sx={rowSx(i === 0)}>
+            <Box key={user.id} data-live-anchor={`user:${user.id}`} sx={rowSx(i === 0)}>
               <Avatar name={user.name} />
               <Who user={user} isYou={isYou} />
               {editable ? (
@@ -137,13 +145,7 @@ export default function AccessPage() {
               ) : (
                 <>
                   <Typography sx={{ fontSize: "0.75rem", fontWeight: 600, color: "text.secondary", flexShrink: 0 }}>{ROLE_META[user.role].label}</Typography>
-                  {isYou && canManage && (
-                    <Tooltip title="Change your own password">
-                      <IconButton size="small" aria-label="Change your own password" onClick={() => setOpen({ kind: "password", user })}>
-                        <KeyRound size={16} />
-                      </IconButton>
-                    </Tooltip>
-                  )}
+                  {isYou && canManage && <RowMenu user={user} own onPick={setOpen} />}
                 </>
               )}
             </Box>
@@ -179,55 +181,9 @@ export default function AccessPage() {
         )}
       </Panel>
 
-      <Panel title="What each role can do" hint="Defaults for each role, from most access (left) to least. Your role is highlighted. An owner can switch single pages or actions on or off for one person.">
-        <Box sx={{ overflowX: "auto" }}>
-          <Box component="table" sx={{ width: "100%", minWidth: 520, borderCollapse: "collapse", fontSize: "0.75rem", "& th, & td": { px: 1.5, py: 1, borderTop: "1px solid", borderColor: "divider", textAlign: "center" }, "& th:first-of-type, & td:first-of-type": { textAlign: "left" } }}>
-            <thead>
-              <tr>
-                <Box component="th" scope="col" sx={{ fontWeight: 600, color: "text.secondary", borderTop: "none !important" }}>
-                  Feature
-                </Box>
-                {ROLES.map((r) => (
-                  <Box component="th" scope="col" key={r} sx={{ fontWeight: 700, borderTop: "none !important", whiteSpace: "nowrap", backgroundColor: r === role ? "action.selected" : undefined }}>
-                    {ROLE_META[r].label}
-                  </Box>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {PERMISSION_KEYS.map((key) => (
-                <tr key={key}>
-                  <Box component="td" sx={{ color: "text.primary" }}>
-                    {PERMISSIONS[key].label}
-                  </Box>
-                  {ROLES.map((r) => {
-                    const allowed = PERMISSIONS[key].roles.includes(r);
-                    return (
-                      <Box component="td" key={r} sx={{ backgroundColor: r === role ? "action.selected" : undefined, color: allowed ? "success.main" : "text.secondary" }}>
-                        <Box component="span" sx={{ display: "inline-flex" }} aria-label={allowed ? "Yes" : "No"}>
-                          {allowed ? <Check size={15} strokeWidth={2.5} /> : <Minus size={15} />}
-                        </Box>
-                      </Box>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </Box>
-        </Box>
-        <Box sx={{ px: 2, py: 1.5, borderTop: "1px solid", borderColor: "divider", display: "flex", flexDirection: "column", gap: 0.5 }}>
-          {ROLES.map((r) => (
-            <Typography key={r} sx={{ fontSize: "0.75rem", color: "text.secondary" }}>
-              <Box component="span" sx={{ fontWeight: 700, color: "text.primary" }}>
-                {ROLE_META[r].label}:
-              </Box>{" "}
-              {ROLE_META[r].description}
-            </Typography>
-          ))}
-        </Box>
-      </Panel>
-
       {open?.kind === "add" && <AddUserDialog onClose={() => setOpen(null)} />}
+      {open?.kind === "guide" && <RoleGuide role={role} onClose={() => setOpen(null)} />}
+      {open?.kind === "edit" && <EditUserDialog user={open.user} onClose={() => setOpen(null)} />}
       {open?.kind === "password" && <PasswordDialog user={open.user} onClose={() => setOpen(null)} />}
       {open?.kind === "remove" && <RemoveDialog user={open.user} onClose={() => setOpen(null)} />}
     </Box>

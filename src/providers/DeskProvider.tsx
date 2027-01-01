@@ -8,7 +8,7 @@ import { buildInitialState, DeskState, INCOMING, toIncomingItem } from "@/data/i
 import { buildSlug, dayOf, LOCATIONS, relocateSlug, slugError, uniqueSlug } from "@/lib/slug";
 import { Access, assignableRoles, canManageUser, Role, ROLE_META } from "@/lib/rbac";
 import { DeskUser, USERS } from "@/data/users";
-import { canChange, NewUserInput, newUserBody, newUserErrors, PASSWORD_MIN } from "@/lib/userAdmin";
+import { canChange, EditUserInput, editUserBody, editUserErrors, NewUserInput, newUserBody, newUserErrors, PASSWORD_MIN } from "@/lib/userAdmin";
 import { apiEnabled } from "@/lib/api";
 import { addNotice, Notice, NoticeTone } from "@/lib/notices";
 import { DeskContext, DeskContextValue, RefreshResult, ReporterOption } from "./deskContext";
@@ -150,6 +150,23 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
       return null;
     },
     [access, users, announce]
+  );
+
+  const updateUser = useCallback(
+    async (userId: string, input: EditUserInput) => {
+      const target = users.find((u) => u.id === userId);
+      const own = target?.username === reviewer;
+      if (!target || (!own && !canChange(access, target, reviewer))) return "You cannot change this person.";
+      const first = Object.values(editUserErrors(input, target, own ? [] : access.assignable, users.filter((u) => u.id !== userId).map((u) => u.username)))[0];
+      if (first) return first;
+      const body = editUserBody(input, target);
+      if (!body) return null;
+      if (own && "username" in body) return "On demo data your own username stays as it is.";
+      setUsers((list) => list.map((u) => (u.id === userId ? { ...u, ...body } : u)));
+      announce(`${body.name ?? target.name} is saved.`);
+      return null;
+    },
+    [access, users, reviewer, announce]
   );
 
   const setUserActive = useCallback(
@@ -468,6 +485,7 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
       eventChoices: () => Promise.resolve(null),
       setUserRole,
       addUser,
+      updateUser,
       setUserActive,
       resetUserPassword,
       refresh,
@@ -526,7 +544,7 @@ function DemoDeskProvider({ reviewer, access, children }: { reviewer: string; ac
       markRead,
       markUnread,
     }),
-    [state, shownItems, notices, dismissNotice, announce, filters, setFilters, reporters, ensureReporter, reviewer, role, access, users, setUserRole, addUser, setUserActive, resetUserPassword, refresh, updateDraft, resetSlug, generateSlug, applyAi, cycleAiHeadline, approve, merge, unmerge, setDistrict, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, markRead, markUnread]
+    [state, shownItems, notices, dismissNotice, announce, filters, setFilters, reporters, ensureReporter, reviewer, role, access, users, setUserRole, addUser, updateUser, setUserActive, resetUserPassword, refresh, updateDraft, resetSlug, generateSlug, applyAi, cycleAiHeadline, approve, merge, unmerge, setDistrict, reject, reopen, retryDownload, renameFolder, pushFeedUpdate, setFeedLive, markRead, markUnread]
   );
 
   return <DeskContext.Provider value={value}>{children}</DeskContext.Provider>;

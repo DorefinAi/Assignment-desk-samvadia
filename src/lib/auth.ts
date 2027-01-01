@@ -119,6 +119,17 @@ export async function signInWithApi(apiUrl: string, username: string, password: 
   return typeof body.user.name === "string" && body.user.name.trim() ? body.user.name.trim() : body.user.username;
 }
 
+const DRAFT_KEY = "samvadia.new-story";
+/** The unsent story (components/inbox/draftKeep.ts) is kept under its writer's username: it follows a new one */
+function keepDraftOf(from: string, to: string) {
+  try {
+    const kept = JSON.parse(window.sessionStorage.getItem(DRAFT_KEY) ?? "null");
+    if (kept?.who === from) window.sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ ...kept, who: to }));
+  } catch {
+    // Storage switched off, or nothing readable kept
+  }
+}
+
 let meRequest: Promise<boolean> | null = null;
 
 /** Read /me again: what this person may do can change mid-session (owner console, an admin), and the backend
@@ -145,11 +156,14 @@ export function refreshMe(): Promise<boolean> {
         clearSession();
         return false;
       }
-      // Malformed, or an answer for a different login than the one stored now: leave the session alone
-      if (typeof username !== "string" || username !== current.username) return false;
+      // Malformed, or an answer for a different login than the one stored now: leave the session alone. The same
+      // sign-in (its CSRF token) with another username: an admin renamed this login
+      const renamed = typeof username === "string" && username !== current.username;
+      if (typeof username !== "string" || (renamed && (!current.csrf || body.csrf_token !== current.csrf))) return false;
       const fields = accessFields(body);
       // Fail closed: without permissions and pages keep what we had (nothing, for an old session)
       if (!fields) return false;
+      if (renamed) keepDraftOf(current.username, username);
       store({ username, role, csrf: typeof body.csrf_token === "string" ? body.csrf_token : current.csrf, ...fields });
       return true;
     } catch {
@@ -169,7 +183,7 @@ export function signOut() {
     fetch(`${API_URL}/auth/logout`, { method: "POST", credentials: "include", headers: { "X-CSRF": session.csrf } }).catch(() => undefined);
   }
   // The unsent story (components/inbox/draftKeep.ts) is not left behind on a shared PC; an expired session keeps it
-  try { window.sessionStorage.removeItem("samvadia.new-story"); } catch { /* storage switched off */ }
+  try { window.sessionStorage.removeItem(DRAFT_KEY); } catch { /* storage switched off */ }
   clearSession();
 }
 
