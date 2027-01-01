@@ -39,6 +39,8 @@ import CameraStill from "./CameraStill";
 import { cameraDetails } from "./cameraMeta";
 import { reviewPatch, reviewTarget, sameStory, selectionProblem } from "./selectionReview";
 import { DRAFT_REMOVE, KeptDraft, keepDraft, keptDraft } from "./draftKeep";
+import { inDraftSx, setStoriesInDraft } from "./storiesInDraft";
+import { useChatColors } from "./chatTheme";
 import { saveFolder } from "./saveFolder";
 import { putBack, cameraToLink, cameraToTakeOff, EditedField, EMPTY_NEW_STORY, filesToLeaveOut, fillFromMessages, footageToLeaveOut, isFootageOff, isLeftOut, missingParts, NewStoryDraftState, mergedAs, refill, sameSender, sendProblem, slugAfterReporter, SlugParts, slugOutdated, slugText, takeLatest, unchanged, wantedDraft } from "./newStoryDraft";
 
@@ -404,6 +406,14 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
   /** The desk changed a field: the old error is about the story as it was (owner, 26 Dec 2026) */
   const mark = (field: EditedField, byHand = true) => { if (byHand && field !== "footagePath") liveAction("edit_story"); setError(null); setEdited((current) => new Set(current).add(field)); };
   const patch = (next: Partial<NewStoryDraftState>) => setDraft((current) => ({ ...current, ...next }));
+
+  // The purple border, here and on the cards in the chat (owner, 30 Dec 2026)
+  const c = useChatColors();
+  const hasNews = dropped.length > 0 || !!target;
+  useEffect(() => {
+    setStoriesInDraft([...new Set([...dropped.map((item) => item.id), ...(target ? [target] : [])])]);
+  }, [dropped, target]);
+  useEffect(() => () => setStoriesInDraft([]), []);
 
   // Colleagues see on this story's card that somebody works on it; leaving Intake takes that off
   const liveStory = target ?? dropped[0]?.id ?? null;
@@ -1070,7 +1080,7 @@ export default function NewStoryPanel({ incoming, onCreated, onBack, backLabel =
           <Button variant="outlined" disabled={disabled || generating || outdated} onClick={() => void generate()} startIcon={generating ? <CircularProgress size={14} color="inherit" /> : <Sparkles size={15} />} sx={{ height: 40, flexShrink: 0 }}>Generate</Button>
         </Box>
 
-        <Box component="section" aria-label="Story and visuals" sx={{ border: "1px solid", borderColor: "divider", borderRadius: "12px", backgroundColor: "background.paper", overflow: "hidden" }}>
+        <Box component="section" aria-label="Story and visuals" sx={{ border: "1px solid", borderColor: "divider", borderRadius: "12px", backgroundColor: "background.paper", overflow: "hidden", ...(hasNews ? inDraftSx(c) : {}) }}>
           <Box sx={{ position: "relative", px: 1.25, pt: 1, pb: 1.25 }}>
             <TextField
               fullWidth multiline minRows={6} maxRows={14} size="small" variant="standard" label="Story" required value={draft.story} disabled={disabled} error={!!tooLong || missing.includes("Story")}

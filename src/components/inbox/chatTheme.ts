@@ -45,6 +45,8 @@ export interface ChatColors {
   tickRead: string;
   /** "Not delivered" on a newsroom reply (4.5:1 or better on outBubble) */
   failed: string;
+  /** The border of a story that is in New story, there and in the chat */
+  inDraft: string;
 }
 
 // ─── Chat wallpaper ────────────────────────────────────────────────────────────
@@ -127,6 +129,7 @@ const LIGHT: ChatColors = {
   outMeta: "#54656f",
   tickRead: "#027eb5",
   failed: "#c5221f",
+  inDraft: "#7C3AED",
 };
 
 const DARK: ChatColors = {
@@ -153,6 +156,7 @@ const DARK: ChatColors = {
   outMeta: "#c4cfcc",
   tickRead: "#53bdeb",
   failed: "#ffb4ab",
+  inDraft: "#A78BFA",
 };
 
 export function useChatColors(): ChatColors {

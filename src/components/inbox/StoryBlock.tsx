@@ -25,6 +25,7 @@ import StoryTags from "./StoryTags";
 import HintMark from "./HintMark";
 import DistrictLine from "./DistrictLine";
 import { DRAFT_REMOVE, inKeptDraft } from "./draftKeep";
+import { inDraftSx, useInDraft } from "./storiesInDraft";
 import RejectDialog from "./RejectDialog";
 import { useNewStory } from "./NewStoryDialog";
 
@@ -56,6 +57,7 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
   const desk = useDesk();
   const newStory = useNewStory();
   const c = useChatColors();
+  const inDraft = useInDraft(item.id);
 
   const [tagsExpanded, setTagsExpanded] = useState(false);
   const [picking, setPicking] = useState(false);
@@ -198,7 +200,7 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
     <Box aria-hidden sx={{ width: 32, flexShrink: 0 }}>{showAvatar && <ChatAvatar item={item} size={32} />}</Box>
     <Box
       component="section"
-      aria-label={`Story ${item.draft.slug || item.draft.headline || item.id}`}
+      aria-label={`Story ${item.draft.slug || item.draft.headline || item.id}${inDraft ? ", in New story" : ""}`}
       data-story={item.id}
       draggable={available && !rejectBusy}
       onDragStart={(event: React.DragEvent<HTMLElement>) => {
@@ -225,7 +227,7 @@ function StoryBlock({ item, viewerContainer, highlight, showAvatar, dayLabel, vi
       }}
       // Focus can be put here (after a merge), never reached with Tab
       tabIndex={-1}
-      sx={{ "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: 2 },  flex: 1, minWidth: 0, flexShrink: 0, display: "flex", flexDirection: "column", borderRadius: "12px", backgroundColor: c.bubble, border: approved ? "2px solid" : "1px solid", borderColor: approved ? "success.main" : c.line, boxShadow: cardShadow, overflow: "hidden", cursor: available ? "grab" : "default", "& > * + *": { borderTop: "1px solid", borderColor: c.line } }}
+      sx={{ "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: 2 },  flex: 1, minWidth: 0, flexShrink: 0, display: "flex", flexDirection: "column", borderRadius: "12px", backgroundColor: c.bubble, border: approved ? "2px solid" : "1px solid", borderColor: approved ? "success.main" : c.line, boxShadow: cardShadow, overflow: "hidden", cursor: available ? "grab" : "default", "& > * + *": { borderTop: "1px solid", borderColor: c.line }, ...(inDraft && !approved ? inDraftSx(c) : {}) }}
     >
       {/* One bar: where it came from, the slug, the stage and the time (owner, 28 Dec 2026) */}
       <Box sx={{ px: 1.75, pt: 1, pb: 0.25 }}>
