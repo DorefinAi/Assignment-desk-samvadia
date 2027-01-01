@@ -1,12 +1,14 @@
 "use client";
 
 import { FormEvent, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useRouter } from "next/navigation";
 import { Box, Button, IconButton, InputAdornment, MenuItem, TextField, Typography } from "@mui/material";
 import { Eye, EyeOff, FolderTree, Inbox, Moon, Rss, Send, Sun } from "lucide-react";
 import { accessOf, readSession, Session, signIn, signInWithApi, useSession } from "@/lib/auth";
 import { API_URL, apiEnabled } from "@/lib/api";
-import MotionMark from "@/components/shell/MotionMark";
+import SignInStage, { Stage } from "@/components/shell/SignInStage";
+import VartamaanMark from "@/components/shell/VartamaanMark";
 import { useThemeMode } from "@/providers/MuiProvider";
 import { homePage, Role, ROLE_META, ROLES } from "@/lib/rbac";
 
@@ -95,9 +97,8 @@ const fadeIn = (step: number) => ({
   animationDelay: `${0.05 + step * 0.08}s`,
 });
 
-// Signed in: the mark completes and says welcome, then the page gives way to the desk
-const WELCOME_MS = 1150;
-const LEAVE_MS = 220;
+// The page gives way to the mark (SignInStage) while signing in
+const FADE_MS = 200;
 const calm = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 const istTime = () =>
@@ -116,6 +117,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const usernameRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
   // Demo data only: the role is picked here so each view can be tried. With the backend, the account decides it.
   const [role, setRole] = useState<Role>("assignment_desk");
   const [error, setError] = useState("");
@@ -125,65 +127,82 @@ export default function LoginPage() {
   const { mode, toggleTheme } = useThemeMode();
   const C = PALETTES[mode];
 
-  /** Signing in on this page: the welcome plays before the desk opens */
-  const signingIn = useRef(false);
   const card = useRef<HTMLFormElement>(null);
-  const [welcome, setWelcome] = useState<string | null>(null);
-  const [leaving, setLeaving] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const corner = useRef<HTMLSpanElement>(null);
+  const stage = useRef<Stage>(null);
+  /** The opening has come as far as the page, and the mark to its corner */
+  const [opened, setOpened] = useState(false);
+  const endOpening = useRef<() => void>(() => undefined);
+  const [landed, setLanded] = useState(false);
+  /** Signing in on this page: the mark has the window, and the welcome plays before the desk opens */
+  const signingIn = useRef(false);
+  const [onStage, setOnStage] = useState(false);
+  const [refused, setRefused] = useState(false);
 
   useEffect(() => {
     if (session && !signingIn.current) router.replace(firstPage(session));
   }, [session, router]);
 
+  // The opening. A key or a click ends it at once: somebody who wants to type does not wait for it
   useEffect(() => {
-    if (welcome === null) return;
-    const still = calm();
-    const leave = setTimeout(() => setLeaving(true), still ? 0 : WELCOME_MS);
-    const open = setTimeout(() => {
-      const now = readSession();
-      if (now) {
-        router.replace(firstPage(now));
-        return;
-      }
-      // Signed out meanwhile, in another tab: the form is back
-      signingIn.current = false;
-      setLeaving(false);
-      setWelcome(null);
-      setBusy(false);
-    }, still ? 0 : WELCOME_MS + LEAVE_MS);
-    return () => {
-      clearTimeout(leave);
-      clearTimeout(open);
+    const mark = stage.current;
+    if (!mark || readSession()) return;
+    const end = () => {
+      endOpening.current = () => undefined;
+      window.removeEventListener("keydown", skip);
+      window.removeEventListener("pointerdown", skip);
+      flushSync(() => { setOpened(true); setLanded(true); }); // the small mark is there before the large one goes
+      mark.clear();
     };
-  }, [welcome, router]);
+    endOpening.current = end;
+    const skip = (event: Event) => {
+      end();
+      if (!(event instanceof KeyboardEvent) || document.activeElement !== document.body) return;
+      if (event.key === "Tab" || event.key === "Enter") event.preventDefault(); // it only skips, it does not send the empty form
+      usernameRef.current?.focus();
+    };
+    window.addEventListener("keydown", skip);
+    window.addEventListener("pointerdown", skip);
+    const play = async () => {
+      await mark.open();
+      if (corner.current) {
+        const there = mark.flyTo(corner.current.getBoundingClientRect());
+        setOpened(true);
+        await there;
+      }
+      end();
+    };
+    const start = setTimeout(() => { if (calm()) end(); else void play(); }, 0);
+    return () => {
+      clearTimeout(start);
+      window.removeEventListener("keydown", skip);
+      window.removeEventListener("pointerdown", skip);
+      mark.clear();
+    };
+  }, []);
 
-  /** In: load the desk's page while the welcome plays */
-  const greet = (name: string) => {
-    const now = readSession();
-    if (!now) { // the browser keeps nothing for this site
-      signingIn.current = false;
-      setBusy(false);
-      refuse("This browser does not keep the sign-in. Allow site data for Samvadia and try again.");
-      return;
-    }
-    router.prefetch(firstPage(now));
-    setWelcome(name);
-  };
-  const refuse = (text: string) => {
-    setError(text);
+  const shake = () => {
     if (!calm()) card.current?.animate([0, -7, 6, -4, 3, 0].map((x) => ({ transform: `translateX(${x}px)` })), { duration: 360, easing: "ease-out" });
   };
 
-  // IST clock and the one-time rundown; both start after hydration so the server HTML matches
+  // IST clock, after hydration so the server HTML matches; the one-time rundown starts with the page
   useEffect(() => {
     const first = setTimeout(() => {
       setClock(istTime());
-      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      if (calm()) {
         setStep(FINAL_STEP);
         usernameRef.current?.focus();  // no entrance, so no animationend to wait for
       }
     }, 0);
     const clockTimer = setInterval(() => setClock(istTime()), 15000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(clockTimer);
+    };
+  }, []);
+  useEffect(() => {
+    if (!opened) return;
     let rundownTimer: ReturnType<typeof setInterval> | undefined;
     const start = setTimeout(() => {
       rundownTimer = setInterval(() => {
@@ -194,33 +213,59 @@ export default function LoginPage() {
       }, 650);
     }, 900);
     return () => {
-      clearTimeout(first);
       clearTimeout(start);
-      clearInterval(clockTimer);
       if (rundownTimer) clearInterval(rundownTimer);
     };
-  }, []);
+  }, [opened]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     if (!username.trim() || !password) {
-      refuse("Enter your username and password.");
+      setError("Enter your username and password.");
+      shake();
       return;
     }
-    setBusy(true);
-    setError("");
+    endOpening.current(); // a password manager may send the form before the opening is over
+    const mark = calm() ? null : stage.current;
+    // Drawn first: without the last error line the button is a little higher
+    flushSync(() => {
+      setBusy(true);
+      setError("");
+      setRefused(false);
+      setOnStage(!!mark);
+    });
     signingIn.current = true;
-    if (!apiEnabled) {
-      signIn(username.trim(), role);
-      greet(username.trim());
-      return;
-    }
+    const gathered = mark && button.current ? mark.gather(button.current.getBoundingClientRect()) : Promise.resolve();
     try {
-      greet(await signInWithApi(API_URL, username.trim(), password)); // the button stays busy until the desk is there
+      let name = username.trim();
+      if (apiEnabled) name = await signInWithApi(API_URL, name, password);
+      else signIn(name, role);
+      const first = readSession();
+      if (!first) throw new Error("This browser does not keep the sign-in. Allow site data for Samvadia and try again.");
+      router.prefetch(firstPage(first)); // the desk loads while the welcome plays
+      await gathered;
+      if (mark) await mark.welcome(`Welcome, ${name}`);
+      const now = readSession();
+      if (!now) throw new Error("You were signed out in another tab. Sign in again.");
+      router.replace(firstPage(now));
     } catch (err) {
+      // fetch itself throws a TypeError or a TimeoutError, with the browser's own words, when nothing answers
+      const text = err instanceof TypeError || (err instanceof Error && err.name === "TimeoutError") ? "Samvadia does not answer. Check the internet connection and try again." : err instanceof Error ? err.message : "Could not sign in.";
+      const wrong = text.startsWith("Wrong");
+      await gathered;
+      await mark?.refuse(wrong ? "Not recognised" : "Could not sign in");
       signingIn.current = false;
-      setBusy(false);
-      refuse(err instanceof Error ? err.message : "Could not sign in.");
+      // Drawn first: the error line moves the button the dot goes back to
+      flushSync(() => {
+        setError(text);
+        setRefused(wrong);
+        if (wrong) setPassword("");
+      });
+      if (mark && button.current) await mark.scatter(button.current.getBoundingClientRect());
+      flushSync(() => { setBusy(false); setOnStage(false); });
+      if (wrong) passwordRef.current?.focus();
+      setTimeout(() => { if (!signingIn.current) mark?.clear(); }, FADE_MS); // not when it is already tried again
     }
   };
 
@@ -234,9 +279,11 @@ export default function LoginPage() {
       "& fieldset": { borderColor: C.hair2 },
       "&:hover fieldset": { borderColor: C.hairHover },
       "&.Mui-focused fieldset": { borderColor: C.ink, borderWidth: "1px" },
+      "&.Mui-error fieldset": { borderColor: C.error },
     },
     "& .MuiInputLabel-root": { color: C.ink3, fontSize: "1rem" },
     "& .MuiInputLabel-root.Mui-focused": { color: C.ink },
+    "& .MuiInputLabel-root.Mui-error": { color: C.error },
     "& .MuiSelect-icon": { color: C.ink3 },
     "& .MuiFormHelperText-root": { color: C.ink3, mx: 0.5 },
     "& input:-webkit-autofill": {
@@ -247,6 +294,10 @@ export default function LoginPage() {
   };
 
   return (
+    <Box sx={{ height: "100dvh", bgcolor: C.bg, color: C.ink, 'html[data-theme="dark"] &': { bgcolor: PALETTES.dark.bg, color: PALETTES.dark.ink } }}>
+    <SignInStage ref={stage} error={C.error} />
+    {/* With reduced motion there is no stage to say it */}
+    <Box role="status" sx={{ position: "absolute", width: "1px", height: "1px", overflow: "hidden", clipPath: "inset(50%)", whiteSpace: "nowrap" }}>{busy && !onStage ? "Signing in…" : ""}</Box>
     <Box
       sx={{
         // Exactly one screen tall, so the login never scrolls. The extras drop out as the screen gets
@@ -256,23 +307,18 @@ export default function LoginPage() {
         display: "grid",
         gridTemplateColumns: "minmax(0, 1fr)",
         gridTemplateRows: "auto minmax(0, 1fr) auto",
-        bgcolor: C.bg,
-        color: C.ink,
-        position: "relative",
         overflow: "hidden",
-        opacity: leaving ? 0 : 1,
-        transition: `opacity ${LEAVE_MS}ms ease-in`,
+        opacity: opened && !onStage ? 1 : 0,
+        pointerEvents: opened && !onStage ? "auto" : "none",
+        transition: `opacity ${FADE_MS}ms ease-out`,
+        // What rises and fades in waits for the page
+        "& *": opened ? {} : { animationPlayState: "paused !important" },
         "@keyframes loginRise": { from: { opacity: 0, transform: "translateY(14px)" }, to: { opacity: 1, transform: "none" } },
         "@keyframes loginFade": { from: { opacity: 0 }, to: { opacity: 1 } },
         "@keyframes loginTicker": { from: { transform: "translateX(0)" }, to: { transform: "translateX(-50%)" } },
-        "@media (prefers-reduced-motion: reduce)": { "& *": { animation: "none !important", transition: "none !important" } },
+        "@media (prefers-reduced-motion: reduce)": { opacity: 1, pointerEvents: "auto", transition: "none", "& *": { animation: "none !important", transition: "none !important" } },
       }}
     >
-      {/* The mark, large and faint behind the headline: a story comes in now and then */}
-      <Box aria-hidden sx={{ position: "absolute", left: "-7vw", top: "50%", transform: "translateY(-50%)", color: C.ink, opacity: mode === "dark" ? 0.035 : 0.025, pointerEvents: "none", display: { xs: "none", md: "block" } }}>
-        <MotionMark size={720} delay={0.3} every={7} />
-      </Box>
-
       {/* Top bar */}
       <Box
         component="header"
@@ -284,11 +330,11 @@ export default function LoginPage() {
           px: { xs: 2, sm: 4, md: 6 },
           py: { xs: 2, md: 3 },
           "@media (max-height: 759.95px)": { py: 1.25 },
-          ...rise(0),
+          ...fadeIn(0),
         }}
       >
         <Box sx={{ display: "inline-flex", alignItems: "center", gap: 1.25, minWidth: 0 }}>
-          <MotionMark size={28} delay={0.15} />
+          <Box component="span" ref={corner} sx={{ display: "inline-flex", visibility: landed ? "visible" : "hidden", "@media (prefers-reduced-motion: reduce)": { visibility: "visible" } }}><VartamaanMark size={28} /></Box>
           <Typography component="span" sx={{ fontSize: "1.375rem", fontWeight: 600, letterSpacing: "-0.03em", lineHeight: 1.15 }}>
             Samvadia
           </Typography>
@@ -401,8 +447,6 @@ export default function LoginPage() {
             borderRadius: "20px",
             border: `1px solid ${C.hair2}`,
             bgcolor: C.card,
-            position: "relative",
-            overflow: "hidden",
             boxShadow: C.cardShadow,
             display: "flex",
             flexDirection: "column",
@@ -414,24 +458,6 @@ export default function LoginPage() {
             if (event.target === event.currentTarget && !username && document.activeElement === document.body) usernameRef.current?.focus();
           }}
         >
-          {/* Always there, so a screen reader reads the welcome out */}
-          <Box
-            role="status"
-            sx={welcome === null ? { position: "absolute" } : {
-              position: "absolute", inset: 0, zIndex: 2, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
-              gap: 2.5, px: 3, textAlign: "center", bgcolor: C.card, animation: `loginFade 0.2s ${EASE} both`,
-            }}
-          >
-            {welcome !== null && (
-              <>
-                <MotionMark size={84} delay={0.1} />
-                <Typography sx={{ fontSize: "1.375rem", fontWeight: 700, letterSpacing: "-0.02em", color: C.ink, overflowWrap: "anywhere", animation: `loginRise 0.45s ${EASE} 0.55s both` }}>
-                  Welcome, {welcome}
-                </Typography>
-              </>
-            )}
-          </Box>
-
           <Box>
             <Typography component="h2" sx={{ fontSize: "1.375rem", fontWeight: 700, letterSpacing: "-0.02em", m: 0, color: C.ink }}>
               Sign in to the desk
@@ -443,8 +469,8 @@ export default function LoginPage() {
 
           <TextField label="Username" inputRef={usernameRef} autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} fullWidth sx={fieldSx} />
           <TextField
-            label="Password" type={showPassword ? "text" : "password"} autoComplete="current-password" value={password}
-            onChange={(e) => setPassword(e.target.value)} fullWidth sx={fieldSx}
+            label="Password" inputRef={passwordRef} error={refused} type={showPassword ? "text" : "password"} autoComplete="current-password" value={password}
+            onChange={(e) => { setPassword(e.target.value); setRefused(false); }} fullWidth sx={fieldSx}
             slotProps={{ input: { endAdornment: (
               <InputAdornment position="end">
                 <IconButton
@@ -472,6 +498,7 @@ export default function LoginPage() {
             </Typography>
           )}
           <Button
+            ref={button}
             type="submit"
             fullWidth
             disabled={busy}
@@ -491,7 +518,7 @@ export default function LoginPage() {
               "&.Mui-disabled": { bgcolor: C.btnDisabled, color: C.ink3 },
             }}
           >
-            {busy ? <><Box component="span" sx={{ mr: 1.25, display: "inline-flex" }}><MotionMark size={18} every={1.1} drawn /></Box>Signing in…</> : "Sign in"}
+            {busy ? "Signing in…" : "Sign in"}
           </Button>
           <Typography sx={{ textAlign: "center", color: C.ink3, fontSize: "0.8125rem" }}>No account yet? Ask your desk admin for access.</Typography>
         </Box>
@@ -608,6 +635,7 @@ export default function LoginPage() {
           Samvadia · Assignment desk · 1st India News
         </Typography>
       </Box>
+    </Box>
     </Box>
   );
 }

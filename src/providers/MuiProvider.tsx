@@ -29,6 +29,7 @@ export default function MuiProvider({ children }: { children: ReactNode }) {
   const toggleTheme = () => {
     const next = mode === "light" ? "dark" : "light";
     setMode(next);
+    document.documentElement.dataset.theme = next;
     try {
       localStorage.setItem("themeMode", next);
     } catch {

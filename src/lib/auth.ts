@@ -105,8 +105,11 @@ export function signIn(username: string, role: Role) {
 /** Backend sign-in. Throws with the backend's message ("Wrong username or password.") on failure.
  *  Gives the person's name, for the welcome. */
 export async function signInWithApi(apiUrl: string, username: string, password: string): Promise<string> {
-  const res = await fetch(`${apiUrl}/auth/login`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username, password }) });
-  const body = await res.json().catch(() => null);
+  const res = await fetch(`${apiUrl}/auth/login`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username, password }), signal: AbortSignal.timeout(20000) });
+  const body = await res.json().catch((err) => {
+    if (err?.name === "TimeoutError") throw err;
+    return null;
+  });
   if (!res.ok) throw new Error(typeof body?.detail === "string" ? body.detail : "Could not sign in. Is the backend running?");
   const role = body?.user?.role;
   // Reporters sign in to the reporter portal, not here
