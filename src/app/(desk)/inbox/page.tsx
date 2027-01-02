@@ -16,6 +16,8 @@ import { EmptyState } from "@/components/common/shared";
 import ChangedAfterApproval from "@/components/inbox/ChangedAfterApproval";
 import PaneDivider from "@/components/inbox/PaneDivider";
 import { liveAction, setLiveChat } from "@/lib/liveClient";
+import { dayFilter, matchesFilters } from "@/lib/ist";
+import { dayOf } from "@/lib/slug";
 
 /** ?source=whatsapp|outlook|all from the overview's stat cards */
 const linkedSource = (s: string | null): SourceFilter | null => {
@@ -68,7 +70,7 @@ function LinkedInbox() {
 }
 
 function Inbox({ linkedItem, linkedFrom, linkedQuery }: { linkedItem: string | null; linkedFrom: SourceFilter | null; linkedQuery: string }) {
-  const { items } = useDesk();
+  const { items, readStory, filters, setFilters, announce } = useDesk();
   const theme = useTheme();
   const wide = useMediaQuery(theme.breakpoints.up("lg"), { noSsr: true });
   const twoPane = useMediaQuery(theme.breakpoints.up("md"), { noSsr: true });
@@ -91,6 +93,19 @@ function Inbox({ linkedItem, linkedFrom, linkedQuery }: { linkedItem: string | n
 
   // Nothing opens by itself: opening marks a story read, so an auto-opened newest story would clear its unread badge
   // before anyone saw it (owner, 30 Nov 2026). A linked ?item= opens through activeSenderKey once it has loaded.
+
+  // A link to a story of another day (profile, log, FTP folders): the desk goes to that day, once. A story that is in the
+  // list already, or will be when it has loaded, changes nothing.
+  const looked = useRef<string | null>(null);
+  useEffect(() => {
+    if (!linkedItem || looked.current === linkedItem) return;
+    looked.current = linkedItem;
+    if (items.some((item) => item.id === linkedItem)) return;
+    readStory(linkedItem).then(({ item }) => {
+      if (matchesFilters(item, filters)) return;
+      setFilters({ ...dayFilter(dayOf(item.listAt ?? item.receivedAt), dayOf(new Date().toISOString())), kind: item.kind ?? filters.kind, district: null });
+    }).catch(() => { announce("That story could not be opened. It may have been merged into another one.", "error"); });
+  }, [linkedItem, items, readStory, filters, setFilters, announce]);
 
   const openCreated = useCallback((id: string) => {
     setSelectedId(id);

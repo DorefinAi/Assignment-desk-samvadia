@@ -1,63 +1,95 @@
 "use client";
 
+// Every approved story's folder on the newsroom drive, whatever day Intake shows. Read when the page opens, a filter
+// changes, or a story gets or changes its folder (the desk hears of that anyway); nothing is asked again and again.
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Box, Button, InputAdornment, TextField, Typography } from "@mui/material";
-import { ChevronDown, ChevronRight, Folder, FolderOpen, FolderPen, Inbox, Search, Server } from "lucide-react";
+import { Box, Button, InputAdornment, TextField, Tooltip, Typography } from "@mui/material";
+import { ChevronDown, ChevronRight, Folder, FolderOpen, FolderPen, FolderX, Inbox, Search, Server } from "lucide-react";
 import { useDesk } from "@/providers/DeskProvider";
-import { FtpFolder } from "@/types/desk";
-import { FTP_ROOT, filedName, folderPath, locationName } from "@/lib/slug";
+import { AttachmentKind, FtpFolder } from "@/types/desk";
+import { FTP_ROOT, folderPath, locationName } from "@/lib/slug";
 import { FTP_HOST } from "@/lib/rss";
 import { api, apiEnabled } from "@/lib/api";
-import { EmptyState, formatStamp, KIND_ICON, listFrameSx, MONO, PriorityTag } from "@/components/common/shared";
+import { istStamp, shortDay } from "@/lib/ist";
+import { FolderFilter, foldersOf, foldersPath, SavedFolder, SavedFolders, sizeText } from "@/lib/savedFolders";
+import { useLoad } from "@/hooks/useLoad";
+import { EmptyState, KIND_ICON, listFrameSx, MONO, PriorityTag } from "@/components/common/shared";
+import Loaded from "@/components/common/Loaded";
 import FolderDialog from "@/components/ftp/FolderDialog";
 import { useCan } from "@/hooks/useCan";
 import { canOpen } from "@/lib/rbac";
 
 interface Drive { connected: boolean; free_bytes: number | null }
-/** 982 GB, 1.8 TB */
-const space = (bytes: number) => { const gb = bytes / 1024 ** 3; return gb >= 1000 ? `${(gb / 1024).toFixed(1)} TB` : `${gb.toFixed(0)} GB`; };
 const ROOT = apiEnabled ? "Newsroom drive" : FTP_ROOT;
+const DAYS_SHOWN = 14;
+const TYPING_PAUSE_MS = 350;
+const SETTLE_MS = 3000;
 
-type Filter = { date: string; location?: string } | null;
+const kindOf = (type: string | null): AttachmentKind => (["video", "image", "audio"] as const).find((k) => type?.startsWith(`${k}/`)) ?? "document";
 
 export default function FtpPage() {
-  const { folders, items, feed, access, districts } = useDesk();
-  const placeName = (code: string) => districts.find((d) => d.code === code)?.name ?? locationName(code);
+  const { folders, items, access, districts } = useDesk();
+  const placeName = useMemo(() => {
+    const names = new Map(districts.map((d) => [d.code, d.name]));
+    return (code: string) => names.get(code) ?? locationName(code);
+  }, [districts]);
   const canOpenInbox = canOpen(access, "/inbox");
   const canRename = useCan("ftp.rename");
-  const [drive, setDrive] = useState<Drive | "failed" | null>(null);
-  useEffect(() => {
-    if (!apiEnabled) return;
-    let live = true;
-    api<Drive>("/desk/drive").then((d) => { if (live) setDrive(d); }).catch(() => { if (live) setDrive("failed"); });
-    return () => { live = false; };
-  }, []);
-  const connected = !apiEnabled || (drive !== null && drive !== "failed" && drive.connected);
-  const freeBytes = drive !== null && drive !== "failed" ? drive.free_bytes : null;
-  const [filter, setFilter] = useState<Filter>(null);
+  const [filter, setFilter] = useState<FolderFilter>(null);
   const [query, setQuery] = useState("");
+  const [words, setWords] = useState("");
+  const [allDays, setAllDays] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<FtpFolder | null>(null);
+  useEffect(() => {
+    const timer = setTimeout(() => setWords(query), TYPING_PAUSE_MS);
+    return () => clearTimeout(timer);
+  }, [query]);
 
-  // date -> location -> count, for the tree
-  const tree = useMemo(() => {
-    const byDate = new Map<string, Map<string, number>>();
-    for (const f of folders) {
-      const locs = byDate.get(f.date) ?? new Map<string, number>();
-      locs.set(f.locationCode, (locs.get(f.locationCode) ?? 0) + 1);
-      byDate.set(f.date, locs);
+  const drive = useLoad<Drive>("/desk/drive");
+  const connected = !apiEnabled || drive.data?.connected === true;
+
+  // Changes when a story on the desk gets, moves or loses its folder; several at once are one new reading
+  const placed = useMemo(() => folders.map((f) => `${f.id}${f.path ?? ""}`).join(), [folders]);
+  const [version, setVersion] = useState(placed);
+  useEffect(() => {
+    const timer = setTimeout(() => setVersion(placed), SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [placed]);
+  const path = foldersPath(filter, words);
+  const first = useLoad<SavedFolders>(path, version);
+  const sample = useMemo(() => (apiEnabled ? null : foldersOf(folders, items, filter, words, placeName, (f) => folderPath(f.date, f.locationCode, f.slug))), [folders, items, filter, words, placeName]);
+  // The tree and the totals are the same for every filter: they stay while another list is read
+  const [last, setLast] = useState<SavedFolders | null>(null);
+  if (first.data && first.data !== last) setLast(first.data);
+  const answer = sample ?? first.data;
+  const whole = answer ?? last;
+
+  // The pages after the first. They stay when the first is read again: a story is known by its id, so none shows twice
+  const [more, setMore] = useState<{ path: string; folders: SavedFolder[]; more: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<{ path: string; text: string } | null>(null);
+  const moreError = failed?.path === path ? failed.text : null;
+  const extra = more?.path === path ? more : null;
+  const shown = [...new Map([...(answer?.folders ?? []), ...(extra?.folders ?? [])].map((f) => [f.item_id, f])).values()];
+  const hasMore = extra ? extra.more : answer?.more ?? false;
+  const loadMore = async () => {
+    if (busy) return;
+    setBusy(true);
+    setFailed(null);
+    try {
+      const page = await api<SavedFolders>(foldersPath(filter, words, shown.length));
+      setMore({ path, folders: [...(extra?.folders ?? []), ...page.folders], more: page.more });
+    } catch (err) {
+      setFailed({ path, text: err instanceof Error ? err.message : "Could not load. Try again." });
     }
-    return [...byDate.entries()].sort(([a], [b]) => b.localeCompare(a)).map(([date, locs]) => ({ date, locations: [...locs.entries()].sort(([a], [b]) => a.localeCompare(b)) }));
-  }, [folders]);
+    setBusy(false);
+  };
 
-  const q = query.trim().toLowerCase();
-  const visible = folders
-    .filter((f) => !filter || (f.date === filter.date && (!filter.location || f.locationCode === filter.location)))
-    .filter((f) => !q || f.slug.toLowerCase().includes(q) || (items.find((i) => i.id === f.itemId)?.draft.headline.toLowerCase().includes(q) ?? false))
-    .sort((a, b) => new Date(b.updatedAt ?? b.createdAt).getTime() - new Date(a.updatedAt ?? a.createdAt).getTime());
-
-  const totalMb = folders.reduce((sum, f) => sum + (items.find((i) => i.id === f.itemId)?.attachments.filter((a) => f.attachmentIds.includes(a.id)).reduce((n, a) => n + a.sizeMb, 0) ?? 0), 0);
+  const days = whole?.days ?? [];
+  const daysShown = allDays ? days : days.slice(0, DAYS_SHOWN);
+  const districtOf = (day: string, code: string) => days.find((d) => d.date === day)?.districts.find((d) => d.code === code)?.name ?? placeName(code);
 
   return (
     <Box sx={{ px: { xs: 2, md: 3 }, py: 2.5, maxWidth: 1280, mx: "auto" }}>
@@ -66,40 +98,42 @@ export default function FtpPage() {
           <Server size={18} />
         </Box>
         <Box sx={{ flex: 1, minWidth: 200 }}>
-          <Typography sx={{ fontSize: "0.875rem", fontWeight: 700, display: "flex", alignItems: "center", gap: 1 }}>
+          <Typography component="div" sx={{ fontSize: "0.875rem", fontWeight: 700, display: "flex", alignItems: "center", gap: 1 }}>
             Newsroom FTP
-            <Box component="span" sx={{ display: "inline-flex", alignItems: "center", gap: 0.5, fontSize: "0.6875rem", fontWeight: 600, color: connected ? "success.main" : drive === null ? "text.secondary" : "error.main" }}>
-              <Box component="span" sx={{ width: 6, height: 6, borderRadius: "50%", backgroundColor: "currentColor" }} /> {connected ? "Connected" : drive === null ? "Checking…" : drive === "failed" ? "Could not check" : "Not connected"}
+            <Box component="span" sx={{ display: "inline-flex", alignItems: "center", gap: 0.5, fontSize: "0.6875rem", fontWeight: 600, color: connected ? "success.main" : !drive.data && !drive.error ? "text.secondary" : "error.main" }}>
+              <Box component="span" sx={{ width: 6, height: 6, borderRadius: "50%", backgroundColor: "currentColor" }} /> {connected ? "Connected" : drive.data ? "Not connected" : drive.error ? "Could not check" : "Checking…"}
             </Box>
           </Typography>
-          <Typography sx={{ fontSize: "0.75rem", color: "text.secondary", fontFamily: MONO }}>
-            {apiEnabled ? "Folders of the approved stories shown in Intake" : `${FTP_HOST}${FTP_ROOT}`}
+          <Typography sx={{ fontSize: "0.75rem", color: "text.secondary" }}>
+            {apiEnabled ? "The folder of every approved story, of any day" : `${FTP_HOST}${FTP_ROOT}`}
           </Typography>
         </Box>
-        <Stat label="Folders" value={String(folders.length)} />
-        <Stat label="Media filed" value={`${totalMb.toFixed(0)} MB`} />
-        <Stat label="Disk free" value={!apiEnabled ? "1.8 TB" : freeBytes === null ? "–" : space(freeBytes)} />
+        <Stat label="Folders" value={whole ? String(whole.folder_count) : "–"} />
+        <Stat label="Media filed" value={whole ? sizeText(whole.size_bytes) : "–"} />
+        <Stat label="Disk free" value={!apiEnabled ? "1.8 TB" : drive.data?.free_bytes == null ? "–" : sizeText(drive.data.free_bytes)} />
       </Box>
 
       <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "240px minmax(0, 1fr)" }, gap: 2, alignItems: "start" }}>
         {/* Folder tree */}
-        <Box component="nav" aria-label="FTP folders by day and location" sx={{ ...listFrameSx, p: 1 }}>
-          <TreeButton active={!filter} onClick={() => setFilter(null)} depth={0} icon={<FolderOpen size={15} />} label={apiEnabled ? "All folders" : FTP_ROOT.split("/").pop() ?? "desk"} count={folders.length} />
-          {tree.map(({ date, locations }) => (
-            <React.Fragment key={date}>
-              <TreeButton active={filter?.date === date && !filter.location} onClick={() => setFilter({ date })} depth={1} icon={<Folder size={15} />} label={date} count={locations.reduce((n, [, c]) => n + c, 0)} />
-              {locations.map(([code, count]) => (
-                <TreeButton key={code} active={filter?.date === date && filter.location === code} onClick={() => setFilter({ date, location: code })} depth={2} icon={<Folder size={14} />} label={`${code} · ${placeName(code)}`} count={count} />
+        <Box component="nav" aria-label="FTP folders by day and district" sx={{ ...listFrameSx, p: 1 }}>
+          <TreeButton active={!filter} onClick={() => setFilter(null)} depth={0} icon={<FolderOpen size={15} />} label={apiEnabled ? "All stories" : FTP_ROOT.split("/").pop() ?? "desk"} count={whole?.total ?? 0} />
+          {daysShown.map((d) => (
+            <React.Fragment key={d.date}>
+              <TreeButton active={filter?.day === d.date && !filter.district} onClick={() => setFilter({ day: d.date })} depth={1} icon={<Folder size={15} />} label={shortDay(d.date)} count={d.count} />
+              {/* the districts of the day that is open: of every day they would be a list nobody reads */}
+              {filter?.day === d.date && d.districts.filter((x) => x.code).map((x) => (
+                <TreeButton key={x.code} active={filter.district === x.code} onClick={() => setFilter({ day: d.date, district: x.code! })} depth={2} icon={<Folder size={14} />} label={x.name ?? placeName(x.code!)} count={x.count} />
               ))}
             </React.Fragment>
           ))}
+          {days.length > DAYS_SHOWN && <Button size="small" onClick={() => setAllDays((v) => !v)} aria-expanded={allDays} sx={{ ml: 1, color: "text.secondary", fontSize: "0.75rem" }}>{allDays ? "Show fewer days" : `Show all ${days.length} days`}</Button>}
         </Box>
 
         {/* Folder list */}
         <Box sx={{ minWidth: 0 }}>
           <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1.5, flexWrap: "wrap" }}>
-            <Typography sx={{ fontSize: "0.875rem", fontWeight: 700, mr: "auto", fontFamily: MONO, wordBreak: "break-all" }}>
-              {filter ? `${ROOT} / ${filter.date}${filter.location ? ` / ${placeName(filter.location)}` : ""}` : ROOT}
+            <Typography component="h1" sx={{ fontSize: "0.875rem", fontWeight: 700, mr: "auto", wordBreak: "break-word" }}>
+              {filter ? `${ROOT} / ${shortDay(filter.day)}${filter.district ? ` / ${districtOf(filter.day, filter.district)}` : ""}` : ROOT}
             </Typography>
             <TextField
               size="small"
@@ -107,81 +141,78 @@ export default function FtpPage() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               sx={{ width: { xs: "100%", sm: 260 } }}
-              slotProps={{ input: { startAdornment: <InputAdornment position="start"><Search size={15} /></InputAdornment> }, htmlInput: { "aria-label": "Find a folder" } }}
+              slotProps={{ input: { startAdornment: <InputAdornment position="start"><Search size={15} /></InputAdornment> }, htmlInput: { "aria-label": "Find a folder", maxLength: 100 } }}
             />
           </Box>
 
-          <Box sx={listFrameSx}>
-            {visible.length === 0 && <EmptyState title={q ? "No folder matches" : "No folders here yet"} hint={q ? "Search by slug, like JPR_CYBER, or a word from the headline." : "A folder is created when a story is approved in Intake."} />}
-            {visible.map((folder, idx) => {
-              const item = items.find((i) => i.id === folder.itemId);
-              const entry = feed.find((e) => e.folderId === folder.id);
-              const files = item?.attachments.filter((a) => folder.attachmentIds.includes(a.id)) ?? [];
-              const expanded = open === folder.id;
-              return (
-                <Box key={folder.id} sx={{ borderTop: idx ? "1px solid" : "none", borderColor: "divider" }}>
-                  <Box sx={{ display: "flex", alignItems: "center", gap: 1, px: 1.5, py: 1.25 }}>
-                    <Box
-                      component="button"
-                      onClick={() => setOpen(expanded ? null : folder.id)}
-                      aria-expanded={expanded}
-                      aria-label={`${expanded ? "Hide" : "Show"} files in ${folder.slug}`}
-                      sx={{ display: "flex", alignItems: "center", gap: 1.25, flex: 1, minWidth: 0, border: 0, background: "none", p: 0, textAlign: "left", fontFamily: "inherit", color: "text.primary", cursor: "pointer" }}
-                    >
-                      <Box sx={{ color: "text.secondary", display: "flex" }}>{expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</Box>
-                      <Box sx={{ color: "text.secondary", display: "flex" }}>{expanded ? <FolderOpen size={18} /> : <Folder size={18} />}</Box>
-                      <Box sx={{ minWidth: 0, flex: 1 }}>
-                        <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
-                          <Typography sx={{ fontFamily: MONO, fontSize: "0.8125rem", fontWeight: 700 }}>{folder.slug}</Typography>
-                          {item && <PriorityTag priority={item.draft.priority} />}
+          <Loaded ready={!!answer} error={first.error ?? moreError} onRetry={first.error ? first.reload : () => void loadMore()} label="Loading the folders">
+            <Box sx={listFrameSx}>
+              {!shown.length && <EmptyState title={words.trim() ? "No folder matches" : "No folders here yet"} hint={words.trim() ? "Search by slug, like JPR_CYBER, or a word from the headline." : "A folder is created when a story is approved in Intake."} />}
+              {shown.map((folder, idx) => {
+                // Only a story the desk has loaded can be renamed here; the server refuses it once Octopus has the story
+                const item = items.find((i) => i.id === folder.item_id);
+                const renames = canRename && item && !(apiEnabled && item.stage === "published") ? folders.find((f) => f.itemId === folder.item_id) : undefined;
+                const expanded = open === folder.item_id;
+                const name = folder.slug || folder.headline || "Story without a slug";
+                return (
+                  <Box key={folder.item_id} data-live-anchor={`folder:${folder.item_id}`} sx={{ borderTop: idx ? "1px solid" : "none", borderColor: "divider" }}>
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 1, px: 1.5, py: 1.25 }}>
+                      <Box
+                        component="button"
+                        onClick={() => setOpen(expanded ? null : folder.item_id)}
+                        aria-expanded={expanded}
+                        aria-label={`${expanded ? "Hide" : "Show"} files in ${name}`}
+                        sx={{ display: "flex", alignItems: "center", gap: 1.25, flex: 1, minWidth: 0, border: 0, background: "none", p: 0, textAlign: "left", fontFamily: "inherit", color: "text.primary", cursor: "pointer" }}
+                      >
+                        <Box sx={{ color: "text.secondary", display: "flex" }}>{expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</Box>
+                        <Box sx={{ color: "text.secondary", display: "flex" }}>{expanded ? <FolderOpen size={18} /> : <Folder size={18} />}</Box>
+                        <Box sx={{ minWidth: 0, flex: 1 }}>
+                          <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+                            <Typography sx={{ fontFamily: MONO, fontSize: "0.8125rem", fontWeight: 700, overflowWrap: "anywhere" }}>{name}</Typography>
+                            <PriorityTag priority={folder.priority} />
+                            {folder.on_drive === false && (
+                              <Tooltip title="This folder is not on the newsroom drive now: it was moved, renamed or deleted there, or is still being saved.">
+                                <Box component="span" sx={{ display: "inline-flex", alignItems: "center", gap: 0.5, fontSize: "0.6875rem", fontWeight: 600, color: "error.main" }}><FolderX size={13} aria-hidden /> Not on the drive</Box>
+                              </Tooltip>
+                            )}
+                          </Box>
+                          {folder.headline !== name && <Typography noWrap sx={{ fontSize: "0.75rem", color: "text.secondary" }}>{folder.headline}</Typography>}
                         </Box>
-                        <Typography sx={{ fontSize: "0.75rem", color: "text.secondary", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{item?.draft.headline}</Typography>
                       </Box>
-                    </Box>
-                    <Box sx={{ display: { xs: "none", sm: "block" }, textAlign: "right", flexShrink: 0, mr: 1 }}>
-                      <Typography sx={{ fontSize: "0.75rem" }}>
-                        {item?.partial ? placeName(folder.locationCode) : `${files.length} ${files.length === 1 ? "file" : "files"} · ${placeName(folder.locationCode)}`}
-                      </Typography>
-                      <Typography sx={{ fontSize: "0.6875rem", color: "text.secondary" }}>
-                        {folder.updatedAt ? `Changed ${formatStamp(folder.updatedAt)}` : `${apiEnabled ? "Received" : "Created"} ${formatStamp(folder.createdAt)}`}
-                        {!apiEnabled && entry && (entry.live ? (entry.pulledAt ? " · read by Octopus" : " · waiting for Octopus") : " · not in feed")}
-                      </Typography>
-                    </Box>
-                    {/* The server refuses a new slug once Octopus has the story */}
-                    {canRename && !(apiEnabled && item?.stage === "published") && (
-                      <Button size="small" variant="outlined" onClick={() => setRenaming(folder)} startIcon={<FolderPen size={14} />} sx={{ minHeight: 32, flexShrink: 0, borderColor: "divider", color: "text.primary" }}>
-                        Rename or move
-                      </Button>
-                    )}
-                  </Box>
-
-                  {expanded && (
-                    <Box sx={{ px: 1.5, pb: 1.5, pl: { xs: 1.5, sm: 7 } }}>
-                      <Typography sx={{ fontFamily: MONO, fontSize: "0.6875rem", color: "text.secondary", mb: 0.75, wordBreak: "break-all" }}>{folder.path ?? (apiEnabled ? "The folder is being made." : folderPath(folder.date, folder.locationCode, folder.slug))}</Typography>
-                      <Box sx={{ borderRadius: "8px", border: "1px solid", borderColor: "divider" }}>
-                        {!apiEnabled && <FileRow icon={<KIND_ICON.document size={14} />} name={`${folder.slug}.txt`} size="2 KB" note="headline and story text" />}
-                        {apiEnabled && !item?.partial && files.length === 0 && <Typography sx={{ px: 1.5, py: 1, fontSize: "0.75rem", color: "text.secondary" }}>No files saved from messages.</Typography>}
-                        {item?.partial && (
-                          <Typography sx={{ px: 1.5, py: 1, borderTop: "1px solid", borderColor: "divider", fontSize: "0.75rem", color: "text.secondary" }}>
-                            {canOpenInbox ? "Open the story in intake to see its footage and photos." : "The footage and photo list is shown only to people who can open Intake."}
-                          </Typography>
-                        )}
-                        {files.map((a, i) => {
-                          const Icon = KIND_ICON[a.kind];
-                          return <FileRow key={a.id} icon={<Icon size={14} />} name={a.ftpPath?.split("/").pop() || (apiEnabled ? a.fileName : filedName(folder.slug, i, a.fileName, a.kind))} size={`${a.sizeMb.toFixed(1)} MB`} note={`from ${a.fileName}`} />;
-                        })}
+                      <Box sx={{ display: { xs: "none", sm: "block" }, textAlign: "right", flexShrink: 0, mr: 1 }}>
+                        <Typography sx={{ fontSize: "0.75rem" }}>{[`${folder.files.length} ${folder.files.length === 1 ? "file" : "files"}`, folder.district].filter(Boolean).join(" · ")}</Typography>
+                        <Typography sx={{ fontSize: "0.6875rem", color: "text.secondary" }}>{folder.approved_at ? `Approved ${istStamp(Date.parse(folder.approved_at))}` : `Received ${istStamp(Date.parse(folder.received_at))}`}</Typography>
                       </Box>
-                      {item && canOpenInbox && (
-                        <Button component={Link} href={`/inbox?item=${item.id}`} size="small" startIcon={<Inbox size={14} />} sx={{ mt: 1, color: "text.primary" }}>
-                          Open story in intake
+                      {renames && (
+                        <Button size="small" variant="outlined" onClick={() => setRenaming(renames)} startIcon={<FolderPen size={14} />} sx={{ minHeight: 32, flexShrink: 0, borderColor: "divider", color: "text.primary" }}>
+                          Rename or move
                         </Button>
                       )}
                     </Box>
-                  )}
-                </Box>
-              );
-            })}
-          </Box>
+
+                    {expanded && (
+                      <Box sx={{ px: 1.5, pb: 1.5, pl: { xs: 1.5, sm: 7 } }}>
+                        <Typography sx={{ fontFamily: MONO, fontSize: "0.6875rem", color: "text.secondary", mb: 0.75, wordBreak: "break-all" }}>{folder.folder}</Typography>
+                        <Box sx={{ borderRadius: "8px", border: "1px solid", borderColor: "divider" }}>
+                          {!folder.files.length && <Typography sx={{ px: 1.5, py: 1, fontSize: "0.75rem", color: "text.secondary" }}>No files saved from messages.</Typography>}
+                          {folder.files.map((file, n) => {
+                            const Icon = KIND_ICON[kindOf(file.content_type)];
+                            return <FileRow key={`${file.name}-${n}`} icon={<Icon size={14} />} name={file.name || "File"} size={file.size_bytes == null ? "" : sizeText(file.size_bytes)} />;
+                          })}
+                        </Box>
+                        {canOpenInbox && (
+                          <Button component={Link} href={`/inbox?item=${folder.item_id}`} size="small" startIcon={<Inbox size={14} />} sx={{ mt: 1, color: "text.primary" }}>
+                            Open story in intake
+                          </Button>
+                        )}
+                      </Box>
+                    )}
+                  </Box>
+                );
+              })}
+              {hasMore && <Box sx={{ p: 1.5, textAlign: "center", borderTop: "1px solid", borderColor: "divider" }}><Button size="small" disabled={busy} onClick={() => void loadMore()} sx={{ color: "text.primary" }}>{busy ? "Loading…" : "Show more"}</Button></Box>}
+            </Box>
+          </Loaded>
         </Box>
       </Box>
 
@@ -234,12 +265,11 @@ function TreeButton({ active, onClick, depth, icon, label, count }: { active: bo
   );
 }
 
-function FileRow({ icon, name, size, note }: { icon: React.ReactNode; name: string; size: string; note: string }) {
+function FileRow({ icon, name, size }: { icon: React.ReactNode; name: string; size: string }) {
   return (
     <Box sx={{ display: "flex", alignItems: "center", gap: 1, px: 1.25, py: 0.75, "& + &": { borderTop: "1px solid", borderColor: "divider" } }}>
       <Box sx={{ color: "text.secondary", display: "flex" }}>{icon}</Box>
-      <Typography sx={{ fontFamily: MONO, fontSize: "0.75rem", whiteSpace: "nowrap" }}>{name}</Typography>
-      <Typography sx={{ fontSize: "0.6875rem", color: "text.secondary", flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{note}</Typography>
+      <Typography sx={{ fontFamily: MONO, fontSize: "0.75rem", flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{name}</Typography>
       <Typography sx={{ fontSize: "0.6875rem", color: "text.secondary", fontVariantNumeric: "tabular-nums", flexShrink: 0 }}>{size}</Typography>
     </Box>
   );
