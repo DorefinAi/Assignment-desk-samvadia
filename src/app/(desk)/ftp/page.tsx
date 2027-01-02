@@ -21,6 +21,8 @@ import { useCan } from "@/hooks/useCan";
 import { canOpen } from "@/lib/rbac";
 
 interface Drive { connected: boolean; free_bytes: number | null }
+/** The free space changes slowly; a drive that did not answer is asked again at the next visit */
+const driveFresh = (data: unknown) => ((data as Drive).connected ? 5 * 60_000 : 0);
 const ROOT = apiEnabled ? "Newsroom drive" : FTP_ROOT;
 const DAYS_SHOWN = 14;
 const TYPING_PAUSE_MS = 350;
@@ -47,7 +49,7 @@ export default function FtpPage() {
     return () => clearTimeout(timer);
   }, [query]);
 
-  const drive = useLoad<Drive>("/desk/drive");
+  const drive = useLoad<Drive>("/desk/drive", "", driveFresh);
   const connected = !apiEnabled || drive.data?.connected === true;
 
   // Changes when a story on the desk gets, moves or loses its folder; several at once are one new reading

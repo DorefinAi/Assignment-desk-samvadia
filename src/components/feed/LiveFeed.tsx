@@ -28,7 +28,7 @@ interface FeedStory {
 /** xml: super admins only */
 interface FeedNow { xml: string | null; count: number; last_read_at: string | null; stories: FeedStory[] }
 
-const READ_AGAIN_MS = 30_000;
+const READ_AGAIN_MS = 60_000;
 
 export default function LiveFeed() {
   const { announce } = useDesk();
@@ -90,7 +90,7 @@ export default function LiveFeed() {
         {stat(now ? String(waiting) : "–", "not read yet")}
         {stat(now?.last_read_at ? clock(now.last_read_at) : "–", "last read by Octopus")}
       </Box>
-      {failed && <Typography role="alert" sx={{ mb: 2, fontSize: "0.8125rem", color: "error.main" }}>The feed could not be read from Samvadia. It is tried again every half minute.</Typography>}
+      {failed && <Typography role="alert" sx={{ mb: 2, fontSize: "0.8125rem", color: "error.main" }}>The feed could not be read from Samvadia. It is tried again every minute.</Typography>}
 
       <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: canSeeXml ? "minmax(0, 1fr) minmax(0, 1fr)" : "minmax(0, 1fr)" }, gap: 2, alignItems: "start" }}>
         <Panel title="Entries" hint={canManage ? "Withdraw sends Octopus a KILL for the story. The files stay on the newsroom drive." : "Every approved story Octopus can pick up."}>

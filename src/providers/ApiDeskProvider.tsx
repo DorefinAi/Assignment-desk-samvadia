@@ -7,6 +7,7 @@
 //   access:    each read is asked for only when this person's pages and permissions allow it, so a /reporters- or
 //              /access-only login never gets refusals for the story list
 import React, { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
 import { ApproveOptions, ApproveOutcome, CameraList, CameraLook, CameraQuery, CreateStoryResult, DEFAULT_FILTERS, NewStoryInput, District, DistrictChoice, DistrictFlags, FeedEntry, FetchRun, Footage, FootageSearch, FootageSearchQuery, FtpFolder, FtpListing, InboxFilters, IntakeItem, KindCounts, MergeOutcome, needsDecision, StoryDraft, TagChoices, TagEdit, TagName, TagSaveResult, EventChoice } from "@/types/desk";
 import { ACCESS_CHANGED, api, API_URL, ApiError, isForbidden, userRefusal } from "@/lib/api";
 import { ApiFootage, ApiCameraVideo, toCameraVideo, ApiDistrict, ApiItem, ApiItemList, ApiMergeReply, ApiReporter, ApiUnmergeReply, checkFirst, withSenders, districtNeeded, itemOf, keepDetail, listTime, MERGE_MAX, mergeRefusal, createStoryItem, rejectBody, toDistrict, toDistrictFlags, toFootage, toFootageSearch, toFtpListing, toIntakeItem, toKindCounts } from "@/lib/apiItems";
@@ -37,6 +38,8 @@ const SINGLE_READS = 6;
 /** The whole list again although the live stream is up: only a safety net. Without the stream, every POLL_MS. */
 const POLL_MS = 30000;
 const POLL_LIVE_MS = 3 * 60 * 1000;
+/** The user list and the mailbox checks are read again when their page is opened this much later */
+const PAGE_LIST_MS = 60 * 1000;
 /** The live stream starts this much earlier, so what happened while the list was being read is not missed */
 const STREAM_RECENT_S = 20;
 /** One turn of live reads is given up after this; the poll then reads the list */
@@ -135,6 +138,10 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
   const rawRef = useRef<Record<string, ApiItem>>({});
   const [reporters, setReporters] = useState<ReporterOption[]>([]);
   const [runs, setRuns] = useState<FetchRun[]>([]);
+  /** A story changed since the count on Intake was last asked for */
+  const storyMoved = useRef(false);
+  /** The live stream is open, so a changed story is heard of */
+  const streamOpen = useRef(false);
   const [users, setUsers] = useState<DeskUser[]>([]);
   const [notices, setNotices] = useState<Notice[]>([]);
   const noticeCount = useRef(0);
@@ -527,20 +534,31 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     }
   }, [storiesAllowed, detailAllowed, checkCarried, loadHistory]);
 
-  /** Reporters for the picker, the fetch history and (admins) the user list. Each may fail on its own,
-   *  and each is skipped when this person's pages wouldn't allow it. */
+  /** Reporters and districts, for every page. Each may fail on its own, and is skipped when this person's pages
+   *  wouldn't allow it. */
   const loadLists = useCallback(async () => {
-    const [rep, fetched, people, dist] = await Promise.allSettled([
+    const [rep, dist] = await Promise.allSettled([
       reportersAllowed ? api<{ reporters: ApiReporter[] }>("/desk/reporters?limit=1000") : Promise.reject(),
-      deskView ? api<{ runs: { id: number; source: FetchRun["source"]; added: number; titles: string[]; at: string }[] }>("/desk/fetch-runs") : Promise.reject(),
-      usersAllowed ? api<{ users: ApiUser[] }>("/admin/users") : Promise.reject(),
       deskView ? api<{ districts: ApiDistrict[] }>("/desk/districts") : Promise.reject(),
     ]);
     if (dist.status === "fulfilled" && Array.isArray(dist.value?.districts)) setDistricts(dist.value.districts.map(toDistrict).filter((d): d is District => d !== null));
     if (rep.status === "fulfilled") setReporters(rep.value.reporters.map((r) => ({ ...reporterOption(toReporter(r)), cityCode: r.district_code || r.city_code })));
-    if (fetched.status === "fulfilled") setRuns(fetched.value.runs.map((r) => ({ ...r, id: String(r.id) })));
-    if (people.status === "fulfilled") setUsers(people.value.users.map(toDeskUser).filter((u): u is DeskUser => u !== null));
-  }, [reportersAllowed, deskView, usersAllowed]);
+  }, [reportersAllowed, deskView]);
+
+  // Two lists only one page shows each: read when it is opened, and again when it is opened a minute later
+  const pathname = usePathname();
+  const readAt = useRef({ users: 0, runs: 0 });
+  useEffect(() => {
+    const due = (list: "users" | "runs") => Date.now() - readAt.current[list] >= PAGE_LIST_MS && (readAt.current[list] = Date.now()) > 0;
+    const missed = (list: "users" | "runs") => () => { readAt.current[list] = 0; }; // asked again the next time
+    if (pathname === "/access" && usersAllowed && due("users")) {
+      api<{ users: ApiUser[] }>("/admin/users").then((r) => setUsers(r.users.map(toDeskUser).filter((u): u is DeskUser => u !== null))).catch((err) => { missed("users")(); fail(err); });
+    }
+    if (pathname === "/dashboard" && deskView && due("runs")) {
+      api<{ runs: { id: number; source: FetchRun["source"]; added: number; titles: string[]; at: string }[] }>("/desk/fetch-runs")
+        .then((r) => setRuns(r.runs.map((run) => ({ ...run, id: String(run.id) })))).catch(missed("runs"));
+    }
+  }, [pathname, usersAllowed, deskView, fail]);
 
   // First load, the side lists, and live updates from the backend
   useEffect(() => {
@@ -628,6 +646,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     };
     const onEvent = (e: MessageEvent) => {
       if (e.type === "fetch.run") return; // a check of the mailbox; each story it brought has its own event
+      storyMoved.current = true;
       let id: string | undefined;
       try {
         id = (JSON.parse(e.data) as { item_id?: string } | null)?.item_id;
@@ -648,7 +667,9 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     // break: whatever happened before that is only in the list
     const started = Date.now();
     let connected = false;
+    events?.addEventListener("error", () => { streamOpen.current = false; });
     events?.addEventListener("open", () => {
+      streamOpen.current = true;
       const inTime = !connected && Date.now() - started < (STREAM_RECENT_S - 5) * 1000;
       connected = true;
       if (!inTime) { wholeList = true; soon(); }
@@ -666,6 +687,7 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     return () => {
       stopped = true;
       events?.close();
+      streamOpen.current = false;
       document.removeEventListener("visibilitychange", shown);
       clearInterval(poll);
       clearTimeout(timer);
@@ -1499,9 +1521,17 @@ export default function ApiDeskProvider({ reviewer, access, children }: { review
     let current = true;
     const ask = () => api<ApiItemList>(`/desk/items?${itemsQuery({ ...DEFAULT_FILTERS, range: "today" }, false).replace(/limit=\d+/, "limit=1")}`).then((res) => {
       if (current && res.counts) setToReview((res.counts.pending ?? 0) + (res.counts.held ?? 0));
-    }).catch(() => undefined); // the number stays as it was
+    }).catch(() => { storyMoved.current = true; }); // the number stays as it was, and is asked for again
     void ask();
-    const timer = window.setInterval(() => { if (!document.hidden) void ask(); }, POLL_MS); // nobody reads it in a hidden tab
+    let askedAt = Date.now();
+    storyMoved.current = false;
+    // Only after something happened to a story, or after a while in case that was missed; never in a hidden tab
+    const timer = window.setInterval(() => {
+      if (document.hidden || (streamOpen.current && !storyMoved.current && Date.now() - askedAt < POLL_LIVE_MS)) return;
+      storyMoved.current = false;
+      askedAt = Date.now();
+      void ask();
+    }, POLL_MS);
     return () => { current = false; window.clearInterval(timer); setToReview(null); };
   }, [plainList, storiesAllowed]);
 

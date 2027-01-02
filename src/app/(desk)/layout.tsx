@@ -15,6 +15,9 @@ import VartamaanMark from "@/components/shell/VartamaanMark";
 
 const outlinedSx = { borderColor: "divider", color: "text.primary" };
 
+/** Coming back to the tab reads /me again, at most this often */
+const CHECK_AGAIN_MS = 60_000;
+
 export default function DeskLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -23,6 +26,8 @@ export default function DeskLayout({ children }: { children: React.ReactNode }) 
   // Demo data: the role's defaults. Backend: what /me said, or null until it has answered
   const access = useMemo(() => (session ? accessOf(session) : null), [session]);
   const signedIn = !!session;
+  // No page to show yet: they are told the desk opens when they come back to this tab, so that always asks
+  const waiting = !access || !homePage(access);
   // Only matters while access is unknown: did the last /me read fail?
   const [meFailed, setMeFailed] = useState(false);
 
@@ -34,12 +39,14 @@ export default function DeskLayout({ children }: { children: React.ReactNode }) 
   // elsewhere (owner console, an admin) shows without signing in again. A 403 also triggers it (lib/api).
   useEffect(() => {
     if (!apiEnabled || !signedIn) return;
-    const check = () => refreshMe().then((ok) => setMeFailed(!ok));
-    void check();
-    const onVisible = () => document.visibilityState === "visible" && void check();
+    let checkedAt = 0;
+    const check = () => { checkedAt = Date.now(); void refreshMe().then((ok) => { setMeFailed(!ok); if (!ok) checkedAt = 0; }); };
+    check();
+    // Not at every switch between windows. The server applies a change at once either way, and a refusal reads /me too
+    const onVisible = () => { if (document.visibilityState === "visible" && (waiting || Date.now() - checkedAt >= CHECK_AGAIN_MS)) check(); };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
-  }, [signedIn]);
+  }, [signedIn, waiting]);
 
   if (!session) return null;
 

@@ -66,11 +66,11 @@ test("everyone's desk looks while it is on screen, and a newcomer is answered at
   assert.equal(sent.length, before + 1);
   activity({ client_id: "p", cursor: { x: 0.5, y: 0.5 }, cursor_path: [{ t: 0, x: 0.1, y: 0.1 }, { t: 5, x: 0.5, y: 0.5 }], anchor: { id: "story:s1", x: 0.2, y: 0.3 } });
   assert.deepEqual(live.liveSpot("p"), { cursor: { x: 0.5, y: 0.5 }, anchor: { id: "story:s1", x: 0.2, y: 0.3 } });
-  presence(); // Priya left
-  assert.deepEqual(live.liveSpot("p"), { cursor: null, anchor: null });
   live.setLiveShare(false);
   await pass(500);
   assert.equal(sent[sent.length - 1].watch, false);
+  presence(); // Priya left
+  assert.deepEqual(live.liveSpot("p"), { cursor: null, anchor: null });
 });
 
 test("who comes back sees a resting cursor at once, and never an old place", async () => {
@@ -111,6 +111,28 @@ test("who looks away and is back before the next beat gets a resting cursor agai
   await pass(500);
   assert.equal(sent.length, calls + 1);
   live.setLiveShare(false);
+});
+
+test("alone on the desk nothing but the beat goes out; who comes is told at once what is open", async () => {
+  presence(); // nobody else
+  const calls = sent.length;
+  live.setLivePage("/inbox");
+  await pass(300);
+  live.setLivePage("/ftp");
+  live.setLiveDraft("s9");
+  await pass(300);
+  assert.equal(sent.length, calls);
+  presence(person("p", "Priya", { page: "/feed" })); // on another page
+  await pass(300);
+  assert.equal(sent.length, calls + 1);
+  const told = sent[calls] as Body & { page: string; item_id: string };
+  assert.deepEqual([told.page, told.item_id], ["/ftp", "s9"]);
+  live.setLivePage("/inbox"); // with company it is told as before
+  await pass(300);
+  assert.equal(sent.length, calls + 2);
+  live.setLiveDraft(null);
+  live.setLivePage(null);
+  await pass(300);
 });
 
 test("a second window, which gets only changes: everybody shows from presence, and changes add to it", () => {

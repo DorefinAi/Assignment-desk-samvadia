@@ -66,6 +66,7 @@ let viewers = new Set<string>();
 function welcome() {
   const before = viewers;
   viewers = new Set(presence.filter((tab) => tab.user_id !== me && !tab.hidden && ((tab.page ?? null) === page || tab.page === "/live")).map((tab) => tab.client_id));
+  if (untold && !alone()) soon(0);
   if (!shareOpen || ![...viewers].some((id) => !before.has(id))) return;
   if (watched && pointer && !points.length) points.push({ at: performance.now(), ...pointer });
   soon(0);
@@ -301,9 +302,15 @@ const hereNow = (more: object) => ({
 /** Nothing worked twice, or ever: only the slow beat goes on */
 const slow = () => failures > 0 && (failures > 1 || state.status !== "on");
 
+/** The others' tabs, as far as this desk knows; alone, nobody waits to hear what this tab has open */
+const alone = () => state.status === "on" && me !== null && !presence.some((tab) => tab.user_id !== me);
+/** Changed while alone: told with the next beat, or as soon as somebody comes */
+let untold = false;
+
 /** Tell the server in a moment, together with whatever else changes meanwhile */
 function soon(delay = SETTLE_MS) {
   if (!started || gone || away) return;
+  if (alone() && !sending) { untold = true; return; }
   changed = true;
   if (sending || waiting || slow()) return;
   waiting = setTimeout(() => { waiting = undefined; void send(); }, Math.max(delay, sentAt + GAP_MS - Date.now(), restUntil - Date.now()));
@@ -317,6 +324,7 @@ async function send() {
   sentAt = Date.now();
   beatAt = sentAt + beatMs;
   const seen = watched && !document.hidden;
+  untold = false;
   const told = action;
   action = null;
   const late = setTimeout(() => mine.abort(), ANSWER_MS);

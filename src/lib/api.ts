@@ -2,6 +2,7 @@
 
 // Talks to the Vartmaan backend. With NEXT_PUBLIC_API_URL unset the desk runs on its demo data,
 // as before; set it (e.g. http://localhost:8000 for `python -m app.devstack`) to use the real API.
+import { forgetReads } from "./recentReads";
 import { clearSession, readSession, refreshMe } from "./auth";
 
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "").replace(/\/+$/, "");
@@ -49,6 +50,8 @@ export async function api<T>(path: string, options: { method?: string; body?: un
     const body = await res.json().catch(() => null);
     throw new ApiError(res.status, detailText(body?.detail, res.status), body?.detail);
   }
+  // Opening a story marks it read: that changes nothing a page keeps
+  if (method !== "GET" && !/\/(un)?read$/.test(path)) forgetReads();
   return res.json() as Promise<T>;
 }
 
