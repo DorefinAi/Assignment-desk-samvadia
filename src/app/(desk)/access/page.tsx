@@ -1,12 +1,14 @@
 "use client";
 
 import React, { useState } from "react";
-import { Box, Button, IconButton, ListItemIcon, Menu, MenuItem, TextField, Typography } from "@mui/material";
+import Link from "next/link";
+import { Box, Button, IconButton, ListItemIcon, Menu, MenuItem, Tab, Tabs, TextField, Typography } from "@mui/material";
 import { BookOpen, KeyRound, MoreVertical, Pencil, RotateCcw, UserMinus, UserPlus } from "lucide-react";
 import { useDesk } from "@/providers/DeskProvider";
 import { can, Role, ROLE_META } from "@/lib/rbac";
 import { canChange, sortUsers } from "@/lib/userAdmin";
 import { Panel } from "@/components/common/shared";
+import ActivityLog from "@/components/access/ActivityLog";
 import RoleGuide from "@/components/access/RoleGuide";
 import { AddUserDialog, EditUserDialog, PasswordDialog, RemoveDialog } from "@/components/access/UserDialogs";
 import type { DeskUser } from "@/data/users";
@@ -23,11 +25,11 @@ function Avatar({ name, faded }: { name: string; faded?: boolean }) {
   );
 }
 
-function Who({ user, isYou, faded }: { user: DeskUser; isYou: boolean; faded?: boolean }) {
+function Who({ user, isYou, faded, linked }: { user: DeskUser; isYou: boolean; faded?: boolean; linked: boolean }) {
   return (
     <Box sx={{ minWidth: 0, flex: 1, opacity: faded ? 0.7 : 1 }}>
       <Typography sx={{ fontSize: "0.8125rem", fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-        {user.name}
+        {linked ? <Box component={Link} href={isYou ? "/profile" : `/profile?user=${user.id}`} title={`Open ${user.name}'s profile`} sx={{ color: "inherit", textDecoration: "none", "&:hover": { textDecoration: "underline" } }}>{user.name}</Box> : user.name}
         {isYou && (
           <Box component="span" sx={{ color: "text.secondary", fontWeight: 400 }}>
             {" "}
@@ -85,6 +87,7 @@ export default function AccessPage() {
   const options = access.assignable;
   const canManage = can(access, "access.manage");
   const [open, setOpen] = useState<Open>(null);
+  const [tab, setTab] = useState<"people" | "log">("people");
   const [showRemoved, setShowRemoved] = useState(false);
   const [restoring, setRestoring] = useState<string | null>(null);
   const { active, removed } = sortUsers(users);
@@ -97,7 +100,13 @@ export default function AccessPage() {
 
   return (
     <Box sx={{ px: { xs: 2, md: 3 }, py: 2.5, maxWidth: 860, mx: "auto" }}>
-      <Panel
+      {canManage && (
+        <Tabs value={tab} onChange={(_, next: "people" | "log") => setTab(next)} sx={{ mb: 2, minHeight: 40, "& .MuiTab-root": { minHeight: 40, textTransform: "none", fontSize: "0.875rem" } }}>
+          <Tab value="people" label="People" />
+          <Tab value="log" label="Log" />
+        </Tabs>
+      )}
+      {canManage && tab === "log" ? <ActivityLog /> : <Panel
         title="People"
         hint={!canManage ? undefined : role === "super_admin" ? "You can add, remove and change anyone, other super admins too." : "You can add, remove and change people below admin."}
         action={
@@ -122,7 +131,7 @@ export default function AccessPage() {
           return (
             <Box key={user.id} data-live-anchor={`user:${user.id}`} sx={rowSx(i === 0)}>
               <Avatar name={user.name} />
-              <Who user={user} isYou={isYou} />
+              <Who user={user} isYou={isYou} linked={canManage} />
               {editable ? (
                 <>
                   <TextField
@@ -167,7 +176,7 @@ export default function AccessPage() {
                 return (
                   <Box key={user.id} sx={rowSx(false)}>
                     <Avatar name={user.name} faded />
-                    <Who user={user} isYou={false} faded />
+                    <Who user={user} isYou={false} faded linked={canManage} />
                     <Typography sx={{ fontSize: "0.75rem", color: "text.secondary", flexShrink: 0 }}>{ROLE_META[user.role].label} · removed</Typography>
                     {editable && (
                       <Button size="small" variant="outlined" startIcon={<RotateCcw size={14} />} disabled={restoring === user.id} onClick={() => void restore(user)} sx={{ flexShrink: 0 }}>
@@ -179,7 +188,7 @@ export default function AccessPage() {
               })}
           </Box>
         )}
-      </Panel>
+      </Panel>}
 
       {open?.kind === "add" && <AddUserDialog onClose={() => setOpen(null)} />}
       {open?.kind === "guide" && <RoleGuide role={role} onClose={() => setOpen(null)} />}

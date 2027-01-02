@@ -6,7 +6,7 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Box, Divider, IconButton, ListItemIcon, Menu, MenuItem, Tooltip, Typography } from "@mui/material";
-import { Activity, Contact, FolderTree, Inbox, LayoutDashboard, LogOut, Moon, Rss, ShieldCheck, Sun } from "lucide-react";
+import { Activity, Contact, FolderTree, Inbox, LayoutDashboard, LogOut, Moon, Rss, ShieldCheck, Sun, Trophy, UserRound } from "lucide-react";
 import VartamaanMark from "./VartamaanMark";
 import { useDesk } from "@/providers/DeskProvider";
 import { useThemeMode } from "@/providers/MuiProvider";
@@ -167,6 +167,18 @@ export default function TopBar({ session, onLogout }: { session: Session; onLogo
           <LiveNote />
         </Box>
         <Divider />
+        <MenuItem component={Link} href="/profile" onClick={() => setAccountAnchor(null)} sx={{ fontSize: "0.875rem" }}>
+          <ListItemIcon>
+            <UserRound size={16} />
+          </ListItemIcon>
+          My profile
+        </MenuItem>
+        <MenuItem component={Link} href="/profile?tab=leaderboard" onClick={() => setAccountAnchor(null)} sx={{ fontSize: "0.875rem" }}>
+          <ListItemIcon>
+            <Trophy size={16} />
+          </ListItemIcon>
+          Leaderboard
+        </MenuItem>
         <MenuItem
           onClick={() => {
             setAccountAnchor(null);
